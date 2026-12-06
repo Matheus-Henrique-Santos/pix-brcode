@@ -21,14 +21,21 @@ function Stop-ComErro([string]$Mensagem) {
     exit 1
 }
 
+# No Windows PowerShell 5.1, stderr de comando nativo redirecionado vira erro e, com
+# ErrorActionPreference = Stop, encerra o script antes da nossa mensagem. As sondagens
+# do Docker rodam com Continue e só olham o código de saída.
+function Invoke-Sondagem([scriptblock]$Bloco) {
+    $ErrorActionPreference = 'Continue'
+    $saida = & $Bloco 2>$null
+    return @{ Ok = ($LASTEXITCODE -eq 0); Saida = $saida }
+}
+
 function Test-Docker {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
         Stop-ComErro 'Docker não encontrado. Instale o Docker Desktop com o backend WSL2.'
     }
-    docker info *> $null
-    if ($LASTEXITCODE -ne 0) { Stop-ComErro 'O Docker não está rodando. Abra o Docker Desktop e tente de novo.' }
-    docker compose version *> $null
-    if ($LASTEXITCODE -ne 0) { Stop-ComErro "Docker Compose v2 não encontrado (comando 'docker compose')." }
+    if (-not (Invoke-Sondagem { docker info }).Ok) { Stop-ComErro 'O Docker não está rodando. Abra o Docker Desktop e tente de novo.' }
+    if (-not (Invoke-Sondagem { docker compose version }).Ok) { Stop-ComErro "Docker Compose v2 não encontrado (comando 'docker compose')." }
 }
 
 function Read-DevEnv {
@@ -54,7 +61,7 @@ function Test-PortaOcupada([int]$Porta) {
 }
 
 function Test-Portas($Valores) {
-    $rodando = docker compose ps -q --status running api 2>$null
+    $rodando = (Invoke-Sondagem { docker compose ps -q --status running api }).Saida
     if ($rodando) { return }
     foreach ($porta in @($Valores.APP_PORT)) {
         if (Test-PortaOcupada ([int]$porta)) {

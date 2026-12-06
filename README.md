@@ -35,16 +35,18 @@ clojure -T:build uber   # target/pix-brcode.jar
 | GET | `/health` | `{"status":"UP"}` |
 
 ```bash
-curl -s localhost:8070/v1/brcode -H 'content-type: application/json' \
-  -d '{"type":"static","key":"fulano@exemplo.com","name":"Fulano","city":"Recife","amountCents":1050,"txid":"PEDIDO42"}'
-# {"payload":"00020126…6304XXXX"}
+# gera (estático; para dinâmico: "type":"dynamic","url":"psp.exemplo.com/qr/v2/abc")
+payload=$(curl -s localhost:8070/v1/brcode -H 'content-type: application/json' \
+  -d '{"type":"static","key":"fulano@exemplo.com","name":"Fulano","city":"Recife","amountCents":1050,"txid":"PEDIDO42"}' \
+  | jq -r .payload)
 
-curl -s localhost:8070/v1/brcode/parse -H 'content-type: application/json' \
-  -d '{"payload":"00020126…"}'
+# lê e valida
+curl -s localhost:8070/v1/brcode/parse -H 'content-type: application/json' -d "{\"payload\":\"$payload\"}"
 # {"type":"static","key":"fulano@exemplo.com","keyType":"email","amountCents":1050,…,"reusable":true}
 
+# desenha (resposta binária image/png)
 curl -s localhost:8070/v1/brcode/qr -H 'content-type: application/json' \
-  -d '{"payload":"00020126…","size":400}' -o pix.png
+  -d "{\"payload\":\"$payload\",\"size\":400}" -o pix.png
 ```
 
 Erros seguem um formato só: `{"code": "...", "problems": [{"field", "code", "message"}]}`.
@@ -66,6 +68,10 @@ cd pix-brcode
 .\dev.ps1                 # sobe, espera o /health e imprime as URLs
 .\dev.ps1 -Acao Status    # Down | Reset | Logs | Status
 ```
+
+Se o Windows recusar com "a execução de scripts foi desabilitada", libere scripts locais
+para o seu usuário uma vez (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`) ou rode
+`powershell -ExecutionPolicy Bypass -File .\dev.ps1`.
 
 **WSL / Linux**:
 
@@ -145,7 +151,9 @@ truncados nos limites do manual. Erros vêm como `ex-info` com
 dados ou lança `ex-info` com `:pix/problems`. São conferidos: TLV bem formado, `00 = 01`
 no início, CRC no fim, conta Pix em qualquer template 26–51 com o GUI do Pix, chave válida
 (estático) ou URL (dinâmico), MCC, moeda 986, valor com ponto decimal, país BR, nome e
-cidade, campos repetidos.
+cidade, campos repetidos, e os limites do manual (nome ≤ 25, cidade ≤ 15, URL sem esquema
+≤ 77, só ASCII, 62.05 obrigatório). A chave tem de estar no formato do DICT: `529.982.247-25`
+ou e-mail em maiúsculas são apontados como `non_canonical_key` (o `/qr` só desenha código válido).
 
 ### TLV e CRC
 
