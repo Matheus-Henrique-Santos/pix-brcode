@@ -20,7 +20,7 @@
     (is (= :invalid-length (error-type #(tlv/field 1 ""))))
     (is (= :invalid-length (error-type #(tlv/field 1 (apply str (repeat 100 "x"))))))
     (is (= :invalid-charset (error-type #(tlv/field 59 "São Paulo"))))
-    (is (= :invalid-value (error-type #(tlv/field 59 42))))
+    (is (= :invalid-value (error-type #(tlv/field 59 #_{:clj-kondo/ignore [:type-mismatch]} 42))))
     (is (= :invalid-id (error-type #(tlv/field 100 "x"))))
     (is (= :invalid-id (error-type #(tlv/field "5" "x"))))))
 
