@@ -38,3 +38,53 @@ jobs:
         run: clj-kondo --lint src test --fail-level warning
       - name: Testes (Kaocha + test.check)
         run: clojure -M:test
+
+  dev-scripts:
+    name: Dev scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: ShellCheck
+        run: shellcheck dev.sh
+      - name: Parser e PSScriptAnalyzer do dev.ps1
+        shell: pwsh
+        run: |
+          $erros = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/dev.ps1", [ref]$null, [ref]$erros) | Out-Null
+          if ($erros) { $erros; exit 1 }
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $achados = Invoke-ScriptAnalyzer -Path ./dev.ps1 -Severity Error
+          if ($achados) { $achados | Format-Table -AutoSize; exit 1 }
+
+  smoke:
+    name: Smoke (./dev.sh como no PC)
+    runs-on: ubuntu-latest
+    needs: [test, dev-scripts]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Sobe com ./dev.sh (build do uberjar na imagem)
+        run: ./dev.sh up
+      - name: Gera, lê e desenha um BR Code pela API
+        run: |
+          set -euo pipefail
+          json='content-type: application/json'
+          payload=$(curl -fsS localhost:8070/v1/brcode -H "$json" \
+            -d '{"type":"static","key":"fulano@exemplo.com","name":"Fulano de Tal","city":"Recife","amountCents":1050,"txid":"SMOKE1"}' | jq -r .payload)
+          echo "$payload"
+          curl -fsS localhost:8070/v1/brcode/parse -H "$json" -d "{\"payload\":\"$payload\"}" | tee parsed.json
+          jq -e '.amountCents == 1050 and .keyType == "email" and .txid == "SMOKE1"' parsed.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8070/v1/brcode/parse -H "$json" -d '{"payload":"000201"}')" = 422
+          curl -fsS localhost:8070/v1/brcode/qr -H "$json" -d "{\"payload\":\"$payload\",\"size\":300}" -o qr.png
+          file qr.png | grep -q 'PNG image data, 300 x 300'
+          curl -fsS localhost:8070/openapi.json | jq -e '.paths | has("/v1/brcode/qr")'
+          ./dev.sh status
+      - name: Recusa porta ocupada por outro processo
+        run: |
+          ./dev.sh down
+          python3 -m http.server 8070 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1
+          if ./dev.sh up 2> err.txt; then echo "deveria recusar"; exit 1; fi
+          grep -q "porta 8070 em uso" err.txt
+      - name: Logs em caso de falha
+        if: failure()
+        run: docker compose logs --tail=300

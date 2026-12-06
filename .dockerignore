@@ -1,0 +1,8 @@
+.git
+.github
+.cpcache
+.clj-kondo/.cache
+target
+test
+*.md
+.env
