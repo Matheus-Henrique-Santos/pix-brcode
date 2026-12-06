@@ -14,7 +14,7 @@ funções puras, dados simples e testes baseados em propriedades.
 | Fase | Entrega | Status |
 | ---- | ------- | ------ |
 | A | Projeto, CI, codificação TLV e CRC16 | ✅ |
-| B | Geração de BR Code estático e dinâmico | ⏳ |
+| B | Geração de BR Code estático e dinâmico | ✅ |
 | C | Leitura e validação com erro por campo | ⏳ |
 | D | API HTTP (Reitit), PNG do QR Code, Docker | ⏳ |
 | E | Revisão final e "rodar no PC" | ⏳ |
@@ -39,6 +39,34 @@ são *templates*, cujo valor é outra lista de campos — o `26` carrega o GUI
 ```
 
 ## Uso (REPL)
+
+### Gerar um BR Code
+
+```clojure
+(require '[pix.brcode :as brcode])
+
+;; Estático: chave Pix, valor opcional (em centavos), txid e descrição opcionais
+(brcode/static-code {:key          "529.982.247-25"   ; CPF, CNPJ, e-mail, +55… ou EVP
+                     :name         "João da Silva"    ; vira "Joao da Silva" (≤ 25)
+                     :city         "São Paulo"        ; vira "Sao Paulo" (≤ 15)
+                     :amount-cents 123450             ; R$ 1.234,50 → "1234.50"
+                     :txid         "PEDIDO42"
+                     :description  "Café da manhã"})
+;; => "00020126500014br.gov.bcb.pix0111529982247250213Cafe da manha5204…6304619E"
+
+;; Dinâmico: aponta para a cobrança publicada pelo PSP (campo 01 = 12)
+(brcode/dynamic-code {:url  "https://pix.exemplo.com.br/qr/v2/9d36b84f"
+                      :name "Loja Exemplo" :city "Curitiba" :amount-cents 1000})
+```
+
+Chaves são validadas e normalizadas: CPF e CNPJ com dígito verificador (inclusive o
+CNPJ alfanumérico da Receita, vigente a partir de 2026), e-mail até 77 caracteres,
+telefone `+55DDNNNNNNNNN` e chave aleatória (UUID). Nome e cidade perdem acentos e são
+truncados nos limites do manual. Erros vêm como `ex-info` com
+`{:pix/error :invalid-field, :pix/field :key}` (ou `:name`, `:city`, `:amount-cents`,
+`:txid`, `:description`, `:url`).
+
+### TLV e CRC
 
 ```clojure
 (require '[pix.tlv :as tlv] '[pix.crc16 :as crc])
@@ -65,6 +93,8 @@ afetado, para quem chama montar uma mensagem por campo.
 
 ## Decisões
 
+- **Valor em centavos (inteiro)**: nada de `double` para dinheiro; o texto `"1234.50"`
+  só existe no payload.
 - **Funções puras e dados simples**: o payload vira um vetor de mapas
   `{:id :value}`; nada de objetos ou estado.
 - **Ordem preservada**: o CRC depende da ordem dos campos, então `decode`
