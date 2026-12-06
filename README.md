@@ -15,7 +15,7 @@ funções puras, dados simples e testes baseados em propriedades.
 | ---- | ------- | ------ |
 | A | Projeto, CI, codificação TLV e CRC16 | ✅ |
 | B | Geração de BR Code estático e dinâmico | ✅ |
-| C | Leitura e validação com erro por campo | ⏳ |
+| C | Leitura e validação com erro por campo | ✅ |
 | D | API HTTP (Reitit), PNG do QR Code, Docker | ⏳ |
 | E | Revisão final e "rodar no PC" | ⏳ |
 
@@ -65,6 +65,27 @@ telefone `+55DDNNNNNNNNN` e chave aleatória (UUID). Nome e cidade perdem acento
 truncados nos limites do manual. Erros vêm como `ex-info` com
 `{:pix/error :invalid-field, :pix/field :key}` (ou `:name`, `:city`, `:amount-cents`,
 `:txid`, `:description`, `:url`).
+
+### Ler e validar um BR Code
+
+```clojure
+(require '[pix.reader :as reader])
+
+(reader/parse "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D")
+;; => {:type :static, :key "123e4567-e12b-12d1-a456-426655440000", :key-type :evp,
+;;     :name "Fulano de Tal", :city "BRASILIA", :txid "***", :reusable? true}
+
+(reader/problems "…5303840…5802US…6304ABCD")
+;; => [{:field :crc,      :code :crc-mismatch,  :message "CRC ABCD não confere com o conteúdo (esperado …)"}
+;;     {:field :currency, :code :invalid-value, :message "Campo 53 (moeda) deve ser 986 (BRL)"}
+;;     {:field :country,  :code :invalid-value, :message "Campo 58 (país) deve ser BR"}]
+```
+
+`problems` devolve todos os erros de uma vez (vetor vazio = válido); `parse` devolve os
+dados ou lança `ex-info` com `:pix/problems`. São conferidos: TLV bem formado, `00 = 01`
+no início, CRC no fim, conta Pix em qualquer template 26–51 com o GUI do Pix, chave válida
+(estático) ou URL (dinâmico), MCC, moeda 986, valor com ponto decimal, país BR, nome e
+cidade, campos repetidos.
 
 ### TLV e CRC
 

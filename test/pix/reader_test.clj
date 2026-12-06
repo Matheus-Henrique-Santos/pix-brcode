@@ -1,0 +1,107 @@
+(ns pix.reader-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [clojure.test.check.clojure-test :refer [defspec]]
+            [clojure.test.check.generators :as gen]
+            [clojure.test.check.properties :as prop]
+            [pix.brcode :as brcode]
+            [pix.crc16 :as crc]
+            [pix.reader :as reader]
+            [pix.text :as text]
+            [pix.tlv :as tlv]))
+
+(def manual-example
+  (str "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-426655440000"
+       "5204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D"))
+
+(defn- with-crc [fields]
+  (let [p (str (tlv/encode fields) "6304")]
+    (str p (crc/crc16 p))))
+
+(defn- codes [s] (set (map :code (reader/problems s))))
+(defn- fields [s] (set (map :field (reader/problems s))))
+
+(deftest reads-the-manual-example
+  (is (= {:type :static
+          :key "123e4567-e12b-12d1-a456-426655440000"
+          :key-type :evp
+          :name "Fulano de Tal"
+          :city "BRASILIA"
+          :txid "***"
+          :reusable? true}
+         (reader/parse manual-example)))
+  (testing "espaços e quebra de linha nas pontas são ignorados"
+    (is (= :static (:type (reader/parse (str "  " manual-example "\n")))))))
+
+(deftest reads-static-with-amount-and-description
+  (is (= {:type :static :key "52998224725" :key-type :cpf
+          :description "Cafe da manha" :amount-cents 123450
+          :name "Joao da Silva" :city "Sao Paulo" :txid "PEDIDO42" :reusable? true}
+         (reader/parse (brcode/static-code {:key "529.982.247-25" :name "João da Silva"
+                                            :city "São Paulo" :amount-cents 123450
+                                            :txid "PEDIDO42" :description "Café da manhã"})))))
+
+(deftest reads-dynamic
+  (is (= {:type :dynamic :url "pix.exemplo.com.br/qr/v2/9d36b84f"
+          :amount-cents 1000 :name "Loja Exemplo" :city "Curitiba"
+          :txid "***" :reusable? false}
+         (reader/parse (brcode/dynamic-code {:url "https://pix.exemplo.com.br/qr/v2/9d36b84f"
+                                             :name "Loja Exemplo" :city "Curitiba"
+                                             :amount-cents 1000})))))
+
+(deftest crc-problems
+  (is (= #{:crc-mismatch} (codes (str/replace manual-example #"1D3D$" "1D3E"))))
+  (is (str/includes? (:message (first (reader/problems (str/replace manual-example #"1D3D$" "0000"))))
+                     "esperado 1D3D"))
+  (is (= #{:crc-missing} (codes (str/replace manual-example #"63041D3D$" ""))))
+  (is (= #{:crc-missing}
+         (codes (str (str/replace manual-example #"63041D3D$" "") "63041D3D" "610801310100")))))
+
+(deftest field-problems
+  (let [base [[0 "01"] [26 [[0 "br.gov.bcb.pix"] [1 "52998224725"]]]
+              [52 "0000"] [53 "986"] [58 "BR"] [59 "Fulano"] [60 "Recife"]]]
+    (is (empty? (reader/problems (with-crc base))))
+    (testing "GUI sem diferenciar maiúsculas"
+      (is (empty? (reader/problems (with-crc (assoc-in base [1 1 0 1] "BR.GOV.BCB.PIX"))))))
+    (testing "conta Pix em outro template (27)"
+      (is (= :static (:type (reader/parse (with-crc (assoc-in base [1 0] 27)))))))
+    (is (= #{:merchant-account} (fields (with-crc (assoc-in base [1 1 0 1] "br.com.outro")))))
+    (is (= #{:key} (fields (with-crc (assoc-in base [1 1 1 1] "52998224724")))))
+    (is (= #{:currency :country}
+           (fields (with-crc (-> base (assoc-in [3 1] "840") (assoc-in [4 1] "US"))))))
+    (is (= #{:amount} (fields (with-crc (conj base [54 "10,00"])))))
+    (is (= #{:amount} (fields (with-crc (conj base [54 "0.00"])))))
+    (is (= 1050 (:amount-cents (reader/parse (with-crc (conj base [54 "10.5"]))))))
+    (is (= #{:name :city} (fields (with-crc (subvec base 0 5)))))
+    (is (= #{:point-of-initiation} (fields (with-crc (into [[0 "01"] [1 "13"]] (rest base))))))
+    (is (= #{:payload-format} (fields (with-crc (assoc-in base [0 1] "02")))))
+    (is (= #{:duplicate-field} (codes (with-crc (conj base [60 "Olinda"])))))))
+
+(deftest malformed
+  (is (= #{:empty} (codes "   ")))
+  (is (= #{:truncated} (codes "000201260")))
+  (is (= #{:field-26} (fields "2605ab123")))
+  (let [data (try (reader/parse "000201")
+                  (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+    (is (= :invalid-code (:pix/error data)))
+    (is (seq (:pix/problems data)))))
+
+(def gen-alnum (gen/not-empty gen/string-alphanumeric))
+
+(defspec parse-returns-what-static-code-was-given 200
+  (prop/for-all [data (gen/hash-map :key (gen/fmap str gen/uuid)
+                                    :name (gen/not-empty gen/string-ascii)
+                                    :city gen-alnum
+                                    :amount-cents (gen/choose 1 1000000000)
+                                    :txid (gen/fmap #(subs % 0 (min 25 (count %))) gen-alnum))]
+    (if (str/blank? (text/ascii (:name data)))
+      true ; nome só com espaços/controle é recusado na geração
+      (= {:type :static
+          :key (:key data)
+          :key-type :evp
+          :name (text/truncate (text/ascii (:name data)) 25)
+          :city (text/truncate (:city data) 15)
+          :amount-cents (:amount-cents data)
+          :txid (:txid data)
+          :reusable? true}
+         (reader/parse (brcode/static-code data))))))
