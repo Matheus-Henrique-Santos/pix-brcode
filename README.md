@@ -16,8 +16,40 @@ funções puras, dados simples e testes baseados em propriedades.
 | A | Projeto, CI, codificação TLV e CRC16 | ✅ |
 | B | Geração de BR Code estático e dinâmico | ✅ |
 | C | Leitura e validação com erro por campo | ✅ |
-| D | API HTTP (Reitit), PNG do QR Code, Docker | ⏳ |
+| D | API HTTP (Reitit), PNG do QR Code, Docker | 🟡 API pronta; Docker e scripts em seguida |
 | E | Revisão final e "rodar no PC" | ⏳ |
+
+## API HTTP
+
+```bash
+clojure -M:run          # http://localhost:8070 (porta pela variável PORT)
+```
+
+| Método | Rota | O que faz |
+| ------ | ---- | --------- |
+| POST | `/v1/brcode` | Gera o copia e cola (`type`: `static` ou `dynamic`) |
+| POST | `/v1/brcode/parse` | Lê e valida; 422 com todos os problemas por campo |
+| POST | `/v1/brcode/qr` | PNG do QR Code (`size` 128–1024, padrão 320) |
+| GET | `/openapi.json` | Especificação OpenAPI 3.1 |
+| GET | `/health` | `{"status":"UP"}` |
+
+```bash
+curl -s localhost:8070/v1/brcode -H 'content-type: application/json' \
+  -d '{"type":"static","key":"fulano@exemplo.com","name":"Fulano","city":"Recife","amountCents":1050,"txid":"PEDIDO42"}'
+# {"payload":"00020126…6304XXXX"}
+
+curl -s localhost:8070/v1/brcode/parse -H 'content-type: application/json' \
+  -d '{"payload":"00020126…"}'
+# {"type":"static","key":"fulano@exemplo.com","keyType":"email","amountCents":1050,…,"reusable":true}
+
+curl -s localhost:8070/v1/brcode/qr -H 'content-type: application/json' \
+  -d '{"payload":"00020126…","size":400}' -o pix.png
+```
+
+Erros seguem um formato só: `{"code": "...", "problems": [{"field", "code", "message"}]}`.
+`400 invalid_request` para corpo fora do schema (campo desconhecido, tipo errado, JSON
+malformado) e `422` para regra do BR Code (`invalid_field` ao gerar, `invalid_code` ao ler).
+Dinheiro trafega sempre em centavos inteiros (`amountCents`).
 
 ## Como o BR Code funciona
 
