@@ -16,13 +16,14 @@ funções puras, dados simples e testes baseados em propriedades.
 | A | Projeto, CI, codificação TLV e CRC16 | ✅ |
 | B | Geração de BR Code estático e dinâmico | ✅ |
 | C | Leitura e validação com erro por campo | ✅ |
-| D | API HTTP (Reitit), PNG do QR Code, Docker | 🟡 API pronta; Docker e scripts em seguida |
+| D | API HTTP (Reitit), PNG do QR Code, Docker | ✅ |
 | E | Revisão final e "rodar no PC" | ⏳ |
 
 ## API HTTP
 
 ```bash
-clojure -M:run          # http://localhost:8070 (porta pela variável PORT)
+clojure -M:run          # sem Docker: http://localhost:8070 (porta pela variável PORT)
+clojure -T:build uber   # target/pix-brcode.jar
 ```
 
 | Método | Rota | O que faz |
@@ -50,6 +51,33 @@ Erros seguem um formato só: `{"code": "...", "problems": [{"field", "code", "me
 `400 invalid_request` para corpo fora do schema (campo desconhecido, tipo errado, JSON
 malformado) e `422` para regra do BR Code (`invalid_field` ao gerar, `invalid_code` ao ler).
 Dinheiro trafega sempre em centavos inteiros (`amountCents`).
+
+## Rodar localmente
+
+Só precisa do Docker (a imagem compila o uberjar; não é preciso instalar Java nem Clojure).
+A API sobe em `http://localhost:8070` (porta em `.env`, publicada só em 127.0.0.1) e é
+pública, sem login.
+
+**Windows** (PowerShell + Docker Desktop com WSL2):
+
+```powershell
+git clone https://github.com/Matheus-Henrique-Santos/pix-brcode.git
+cd pix-brcode
+.\dev.ps1                 # sobe, espera o /health e imprime as URLs
+.\dev.ps1 -Acao Status    # Down | Reset | Logs | Status
+```
+
+**WSL / Linux**:
+
+```bash
+git clone https://github.com/Matheus-Henrique-Santos/pix-brcode.git ~/pix-brcode
+cd ~/pix-brcode
+./dev.sh                  # up | down | reset | logs | status
+```
+
+Os scripts conferem se o Docker está rodando e se a porta está livre (mensagem clara se
+outro processo estiver nela) e avisam se, no WSL, o projeto estiver em `/mnt/c` (lento).
+O CI roda o `./dev.sh` de verdade e faz gerar → ler → desenhar pela API.
 
 ## Como o BR Code funciona
 
