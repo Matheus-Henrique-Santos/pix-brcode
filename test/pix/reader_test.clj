@@ -59,7 +59,8 @@
 
 (deftest field-problems
   (let [base [[0 "01"] [26 [[0 "br.gov.bcb.pix"] [1 "52998224725"]]]
-              [52 "0000"] [53 "986"] [58 "BR"] [59 "Fulano"] [60 "Recife"]]]
+              [52 "0000"] [53 "986"] [58 "BR"] [59 "Fulano"] [60 "Recife"]
+              [62 [[5 "***"]]]]]
     (is (empty? (reader/problems (with-crc base))))
     (testing "GUI sem diferenciar maiúsculas"
       (is (empty? (reader/problems (with-crc (assoc-in base [1 1 0 1] "BR.GOV.BCB.PIX"))))))
@@ -72,7 +73,16 @@
     (is (= #{:amount} (fields (with-crc (conj base [54 "10,00"])))))
     (is (= #{:amount} (fields (with-crc (conj base [54 "0.00"])))))
     (is (= 1050 (:amount-cents (reader/parse (with-crc (conj base [54 "10.5"]))))))
-    (is (= #{:name :city} (fields (with-crc (subvec base 0 5)))))
+    (is (= #{:name :city} (fields (with-crc (vec (remove #(#{59 60} (first %)) base))))))
+    (testing "limites do manual e formato canônico (revisão)"
+      (is (= #{:txid} (fields (with-crc (pop base)))))
+      (is (= #{:name} (fields (with-crc (assoc-in base [5 1] (apply str (repeat 26 "a")))))))
+      (is (= #{:city} (fields (with-crc (assoc-in base [6 1] "Sao Jose dos Campos")))))
+      (is (= #{:non-canonical-key} (codes (with-crc (assoc-in base [1 1 1 1] "529.982.247-25")))))
+      (is (= #{:non-canonical-key} (codes (with-crc (assoc-in base [1 1 1 1] "Fulano@Exemplo.com")))))
+      (is (= #{:key-and-url} (codes (with-crc (update-in base [1 1] conj [25 "psp.com/qr/1"])))))
+      (is (= #{:url} (fields (with-crc (assoc-in base [1 1 1] [25 "https://psp.com/qr/1"])))))
+      (is (contains? (codes (str/replace (with-crc base) "Fulano" "Fulanö")) :invalid-charset)))
     (is (= #{:point-of-initiation} (fields (with-crc (into [[0 "01"] [1 "13"]] (rest base))))))
     (is (= #{:payload-format} (fields (with-crc (assoc-in base [0 1] "02")))))
     (is (= #{:duplicate-field} (codes (with-crc (conj base [60 "Olinda"])))))))

@@ -12,12 +12,12 @@
 
 (defn png
   "Bytes PNG (quadrado de `size` pixels) do QR Code de `payload`.
-  Correção de erro M e margem de 2 módulos, como os apps bancários usam."
+  Correção de erro M e margem de 2 módulos. Sem CHARACTER_SET: o payload é
+  ASCII e o cabeçalho ECI só atrapalharia leitores antigos."
   (^bytes [payload] (png payload default-size))
   (^bytes [^String payload size]
    (let [hints  {EncodeHintType/ERROR_CORRECTION ErrorCorrectionLevel/M
-                 EncodeHintType/MARGIN           (int 2)
-                 EncodeHintType/CHARACTER_SET    "UTF-8"}
+                 EncodeHintType/MARGIN           (int 2)}
          matrix (.encode (QRCodeWriter.) payload BarcodeFormat/QR_CODE
                          (int size) (int size) hints)
          out    (ByteArrayOutputStream.)]

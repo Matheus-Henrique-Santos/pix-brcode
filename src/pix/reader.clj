@@ -84,6 +84,27 @@
                                   "A conta Pix deve ter chave (01) ou URL (25)"))
                        (when (and pix-key (not url) (not parsed))
                          (problem :key :invalid-key (str "Chave Pix inválida: " pix-key)))
+                       (when (and parsed (not url) (not= pix-key (:value parsed)))
+                         (problem :key :non-canonical-key
+                                  (str "Chave fora do formato do DICT (esperado "
+                                       (:value parsed) ")")))
+                       (when (and pix-key url)
+                         (problem :merchant-account :key-and-url
+                                  "A conta Pix não pode ter chave (01) e URL (25) ao mesmo tempo"))
+                       (when (and url (or (> (count url) 77)
+                                          (re-find #"^[A-Za-z][A-Za-z0-9+.\-]*://" url)))
+                         (problem :url :invalid-value
+                                  "URL (26.25) deve vir sem esquema e ter até 77 caracteres"))
+                       (when (re-find #"[^\x20-\x7E]" s)
+                         (problem :payload :invalid-charset
+                                  "O payload só pode ter caracteres ASCII imprimíveis"))
+                       (when (some-> (top "59") count (> 25))
+                         (problem :name :too-long "Campo 59 (nome) tem mais de 25 caracteres"))
+                       (when (some-> (top "60") count (> 15))
+                         (problem :city :too-long "Campo 60 (cidade) tem mais de 15 caracteres"))
+                       (when-not txid
+                         (problem :txid :missing
+                                  "Campo 62.05 (txid) é obrigatório; use *** quando não houver"))
                        (when-not (some->> (top "52") (re-matches #"\d{4}"))
                          (problem :mcc :invalid-value "Campo 52 (MCC) deve ter 4 dígitos"))
                        (when-not (= "986" (top "53"))

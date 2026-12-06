@@ -95,9 +95,10 @@
                          (brcode/static-code data))}}
       (catch clojure.lang.ExceptionInfo e
         (let [{:pix/keys [error field]} (ex-data e)]
-          (if (= :invalid-field error)
+          (if error
             (unprocessable "invalid_field"
-                           [{:field field :code :invalid-value :message (ex-message e)}])
+                           [{:field (or field :payload) :code :invalid-value
+                             :message (ex-message e)}])
             (throw e)))))))
 
 (defn- parse [{{{:keys [payload]} :body} :parameters}]
@@ -114,8 +115,7 @@
 (defn- qr-code [{{{:keys [payload size]} :body} :parameters}]
   (or (invalid-code-response payload)
       {:status 200
-       :headers {"Content-Type" "image/png"
-                 "Cache-Control" "public, max-age=86400"}
+       :headers {"Content-Type" "image/png"}
        :body (ByteArrayInputStream. (qr/png (str/trim payload) (or size qr/default-size)))}))
 
 ;; ---------------------------------------------------------------- app
@@ -141,7 +141,8 @@
 
 (defn- internal-error [^Exception e _request]
   (binding [*out* *err*]
-    (println "erro inesperado:" (.getMessage e)))
+    (println "erro inesperado:" (.getMessage e))
+    (.printStackTrace e))
   {:status 500
    :body {:code "internal_error"
           :problems [{:field "server" :code "internal_error"

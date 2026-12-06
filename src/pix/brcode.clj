@@ -45,14 +45,16 @@
 (defn- url [value]
   (let [v (some-> value str str/trim (str/replace #"(?i)^https://" ""))]
     (when (or (str/blank? v)
-              (re-find #"\s" v)
+              (not (re-matches #"[\x21-\x7E]+" v))
               (re-find #"^[A-Za-z][A-Za-z0-9+.\-]*://" v)
               (> (count v) (limits :url)))
-      (invalid :url "URL do payload deve ser HTTPS, sem espaços e ter até 77 caracteres"))
+      (invalid :url "URL do payload deve ser HTTPS, só com caracteres ASCII sem espaços e ter até 77 caracteres"))
     v))
 
 (defn- account-template [field subfields]
-  (let [encoded (tlv/encode subfields)]
+  (let [encoded (try (tlv/encode subfields)
+                     (catch clojure.lang.ExceptionInfo e
+                       (invalid field (ex-message e))))]
     (when (> (count encoded) tlv/max-value-length)
       (invalid field "Chave e descrição somadas excedem o campo 26 (99 caracteres)"))
     subfields))

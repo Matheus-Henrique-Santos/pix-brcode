@@ -93,6 +93,9 @@
     (let [resp (call :post "/v1/brcode/parse" "{\"payload\": ")]
       (is (= 400 (:status resp)))
       (is (= "malformed_json" (get-in resp [:body :problems 0 :code])))))
+  (testing "entrada hostil nunca vira 500 (revisão)"
+    (doseq [url ["psp.com/cobrança" "psp.com/\u0001x"]]
+      (is (= 422 (:status (call :post "/v1/brcode" {:type "dynamic" :url url :name "A" :city "B"}))))))
   (testing "rota inexistente → 404 JSON"
     (is (= {:status 404 :body {:code "not_found" :problems []}}
            (select-keys (call :get "/v1/nada") [:status :body])))))
