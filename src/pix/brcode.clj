@@ -63,6 +63,26 @@
   (let [payload (str (tlv/encode fields) "6304")]
     (str payload (crc/crc16 payload))))
 
+;; ---------------------------------------------------------------------------
+;; Avisos (não impedem a geração)
+
+(def ^:private field-labels {:name "Nome do recebedor cortado" :city "Cidade cortada"})
+
+(defn warnings
+  "Campos de texto que foram cortados ao limite do BR Code; o app do pagador
+  mostra a versão cortada. Vetor vazio quando nada mudou de tamanho.
+
+  (warnings {:name \"Oficina Mecânica Torque e Filhos\" :city \"Recife\"})
+  ;=> [{:field :name :code :truncated :value \"Oficina Mecanica Torque e\" ...}]"
+  [data]
+  (vec (for [field [:name :city]
+             :let [v (get data field)]
+             :when (string? v)
+             :let [[t cut?] (text/fit v (limits field))]
+             :when cut?]
+         {:field field :code :truncated :value t
+          :message (str (field-labels field) " em " (limits field) " caracteres: \"" t "\"")})))
+
 (defn- merchant [{:keys [name city amount-cents]}]
   (let [amount (some-> amount-cents format-amount)]
     {:head [[52 "0000"] [53 "986"]]

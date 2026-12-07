@@ -68,6 +68,59 @@ Dinheiro trafega sempre em centavos inteiros (`amountCents`).
 | 422 | `invalid_code` (ler) | `crc_mismatch`, `crc_missing`, `invalid_key`, `non_canonical_key`, `missing_pix_account`, `key_and_url`, `invalid_charset`, `too_long`, `missing`, `invalid_value`, `duplicate_field` |
 | 500 | `internal_error` | — (nunca esperado: coberto por testes de propriedade) |
 
+**Textos e avisos.** Nome, cidade e descrição são convertidos para ASCII antes de entrar no
+código: acentos saem (`São` → `Sao`), letras sem forma decomposta são transliteradas
+(`ß` → `ss`, `ø` → `o`, `Ł` → `L`), aspas e travessões tipográficos viram `'`, `"` e `-`, e
+espaços especiais (o NBSP de texto copiado de PDF ou Word) viram espaço comum. Nome acima de
+25 e cidade acima de 15 caracteres são cortados — a geração segue com `200`, e a resposta traz
+`warnings` para o sistema avisar o usuário do que o pagador vai ver:
+
+```json
+{"payload": "000201…",
+ "warnings": [{"field": "name", "code": "truncated", "value": "Oficina Mecanica Torque e",
+               "message": "Nome do recebedor cortado em 25 caracteres: \"Oficina Mecanica Torque e\""}]}
+```
+
+### Integração com Laravel
+
+Sem SDK: o `Http` do Laravel basta. Exemplo de serviço que gera o copia e cola de um pedido e
+devolve também o PNG do QR Code (em base64, para um `<img src="data:image/png;base64,…">`):
+
+```php
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+final class PixBrCode
+{
+    /** @return array{payload: string, qr_png_base64: string} */
+    public function cobrar(string $chave, string $nome, string $cidade, int $centavos, string $txid): array
+    {
+        $api = Http::baseUrl(config('services.pix_brcode.url', 'http://localhost:8070'))
+            ->acceptJson()->timeout(5)->retry(2, 200, throw: false);
+
+        $gerado = $api->post('/v1/brcode', [
+            'type' => 'static', 'key' => $chave, 'name' => $nome, 'city' => $cidade,
+            'amountCents' => $centavos, 'txid' => $txid, // txid: 1 a 25 letras ou dígitos
+        ])->throw()->json(); // 422 vira RequestException com problems[] no corpo
+
+        foreach ($gerado['warnings'] ?? [] as $aviso) {
+            Log::warning('pix-brcode: '.$aviso['message']);
+        }
+
+        $png = $api->post('/v1/brcode/qr', ['payload' => $gerado['payload'], 'size' => 320])->throw()->body();
+
+        return ['payload' => $gerado['payload'], 'qr_png_base64' => base64_encode($png)];
+    }
+}
+```
+
+Em `config/services.php`: `'pix_brcode' => ['url' => env('PIX_BRCODE_URL')]`. Nos testes,
+`Http::fake(['*/v1/brcode' => Http::response(['payload' => '000201…'])])` dispensa o serviço.
+
 ## Rodar localmente
 
 Só precisa do Docker (a imagem compila o uberjar; não é preciso instalar Java nem Clojure).

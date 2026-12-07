@@ -49,7 +49,11 @@
     [:string {:max 99}]]])
 
 (def CreateResponse
-  [:map [:payload :string]])
+  [:map
+   [:payload :string]
+   [:warnings {:optional true
+               :description "Só aparece quando algo foi ajustado (ex.: nome acima de 25 ou cidade acima de 15 caracteres, cortados)"}
+    [:vector [:map [:field :string] [:code :string] [:value :string] [:message :string]]]]])
 
 (def ParseRequest
   [:map {:closed true
@@ -120,9 +124,14 @@
               :txid (:txid body) :description (:description body)}]
     (try
       {:status 200
-       :body {:payload (if (= "dynamic" (:type body))
-                         (brcode/dynamic-code data)
-                         (brcode/static-code data))}}
+       :body (let [avisos (brcode/warnings data)]
+               (cond-> {:payload (if (= "dynamic" (:type body))
+                                   (brcode/dynamic-code data)
+                                   (brcode/static-code data))}
+                 (seq avisos) (assoc :warnings (mapv #(-> %
+                                                          (update :field name)
+                                                          (update :code name))
+                                                     avisos))))}
       (catch clojure.lang.ExceptionInfo e
         (let [{:pix/keys [error field]} (ex-data e)]
           (if error

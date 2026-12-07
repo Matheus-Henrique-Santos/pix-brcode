@@ -51,6 +51,26 @@
   (is (= {:status 200 :body {:status "UP"}}
          (select-keys (call :get "/health") [:status :body]))))
 
+(deftest truncation-warnings
+  (let [resp (call :post "/v1/brcode" {:type "static" :key "529.982.247-25"
+                                       :name "Oficina Mecânica Torque e Filhos Ltda"
+                                       :city "São José dos Campos"})
+        parsed (call :post "/v1/brcode/parse" {:payload (get-in resp [:body :payload])})]
+    (is (= 200 (:status resp)))
+    (is (= [{:field "name" :code "truncated" :value "Oficina Mecanica Torque e"
+             :message "Nome do recebedor cortado em 25 caracteres: \"Oficina Mecanica Torque e\""}
+            {:field "city" :code "truncated" :value "Sao Jose dos Ca"
+             :message "Cidade cortada em 15 caracteres: \"Sao Jose dos Ca\""}]
+           (get-in resp [:body :warnings])))
+    (is (= ["Oficina Mecanica Torque e" "Sao Jose dos Ca"]
+           ((juxt :name :city) (:body parsed)))))
+  (testing "sem corte, sem warnings; NBSP no nome vira espaço no payload"
+    (let [resp (call :post "/v1/brcode" {:type "static" :key "529.982.247-25"
+                                         :name "Ana\u00A0Souza" :city "Recife"})]
+      (is (not (contains? (:body resp) :warnings)))
+      (is (= "Ana Souza" (get-in (call :post "/v1/brcode/parse" {:payload (get-in resp [:body :payload])})
+                                 [:body :name]))))))
+
 (deftest generate-then-parse
   (let [created (call :post "/v1/brcode" {:type "static"
                                           :key "123e4567-e12b-12d1-a456-426655440000"
