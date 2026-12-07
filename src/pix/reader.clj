@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [pix.crc16 :as crc]
             [pix.keys :as pix-keys]
+            [pix.text :as text]
             [pix.tlv :as tlv]))
 
 (def gui "br.gov.bcb.pix")
@@ -28,7 +29,7 @@
 
       :else
       (let [expected (crc/crc16 (subs s 0 (- (count s) 4)))]
-        (when-not (= expected (str/upper-case value))
+        (when-not (= expected (text/upper value))
           [(problem :crc :crc-mismatch
                     (str "CRC " value " não confere com o conteúdo (esperado "
                          expected ")"))])))))
@@ -39,7 +40,7 @@
   (some (fn [{:keys [id value]}]
           (when (and (vector? value)
                      (<= 26 (parse-long id) 51)
-                     (some-> (value-of value "00") str/lower-case (= gui)))
+                     (some-> (value-of value "00") text/lower (= gui)))
             value))
         fields))
 
@@ -105,6 +106,9 @@
                        (when-not txid
                          (problem :txid :missing
                                   "Campo 62.05 (txid) é obrigatório; use *** quando não houver"))
+                       (when (and txid (not= "***" txid) (not (re-matches #"[A-Za-z0-9]{1,25}" txid)))
+                         (problem :txid :invalid-value
+                                  "Campo 62.05 (txid) deve ser *** ou ter de 1 a 25 letras ou dígitos"))
                        (when-not (some->> (top "52") (re-matches #"\d{4}"))
                          (problem :mcc :invalid-value "Campo 52 (MCC) deve ter 4 dígitos"))
                        (when-not (= "986" (top "53"))

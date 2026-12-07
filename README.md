@@ -51,7 +51,11 @@ curl -s localhost:8070/v1/brcode/qr -H 'content-type: application/json' \
 
 Erros seguem um formato só: `{"code": "...", "problems": [{"field", "code", "message"}]}`.
 `400 invalid_request` para corpo fora do schema (campo desconhecido, tipo errado, JSON
-malformado) e `422` para regra do BR Code (`invalid_field` ao gerar, `invalid_code` ao ler).
+malformado), `413 payload_too_large` para corpo acima de 8 KB e `422` para regra do BR Code
+(`invalid_field` ao gerar, `invalid_code` ao ler). `field` vem sempre em camelCase, como no JSON
+(`amountCents`, `merchantAccount`). Campo que não vale para o tipo é recusado em vez de ignorado:
+`url` no estático, `key`/`txid` no dinâmico → `422` com `not_allowed_for_type`. Ao ler, o txid
+(62.05) precisa ser `***` ou ter de 1 a 25 letras/dígitos.
 Dinheiro trafega sempre em centavos inteiros (`amountCents`).
 
 ## Rodar localmente

@@ -12,7 +12,7 @@
             [reitit.ring.coercion :as coercion]
             [reitit.ring.middleware.exception :as exception]
             [reitit.ring.middleware.muuntaja :as muuntaja])
-  (:import (java.io ByteArrayInputStream)))
+  (:import (java.io ByteArrayInputStream InputStream)))
 
 ;; ---------------------------------------------------------------- schemas
 
@@ -64,15 +64,20 @@
 
 ;; ---------------------------------------------------------------- helpers
 
-(def ^:private field-names
-  {:amount-cents "amountCents" :key-type "keyType"})
+(defn- camel-name
+  "Nome de campo como no JSON da API: :merchant-account → \"merchantAccount\"."
+  [k]
+  (let [[head & tail] (str/split (name k) #"-")]
+    (apply str head (map str/capitalize tail))))
 
-(defn- json-name [k]
-  (or (field-names k) (str/replace (name k) "-" "_")))
+(defn- code-name
+  "Código de erro em snake_case: :crc-mismatch → \"crc_mismatch\"."
+  [k]
+  (str/replace (name k) "-" "_"))
 
 (defn- api-problems [problems]
   (mapv (fn [{:keys [field code message]}]
-          {:field (json-name field) :code (json-name code) :message message})
+          {:field (camel-name field) :code (code-name code) :message message})
         problems))
 
 (defn- unprocessable [code problems]
@@ -84,7 +89,19 @@
 
 ;; ---------------------------------------------------------------- handlers
 
-(defn- create [{{body :body} :parameters}]
+(def ^:private fields-by-type
+  "Campos que só fazem sentido num dos tipos: no estático não há URL; no dinâmico a
+  chave e o txid ficam na cobrança publicada pelo PSP (o payload leva txid ***)."
+  {"static"  {:url "url só vale para BR Code dinâmico"}
+   "dynamic" {:key  "key só vale para BR Code estático (o dinâmico aponta para a URL da cobrança)"
+              :txid "txid só vale para BR Code estático (no dinâmico o txid fica na cobrança do PSP)"}})
+
+(defn- misplaced-fields [body]
+  (seq (for [[field message] (fields-by-type (:type body))
+             :when (contains? body field)]
+         {:field field :code :not-allowed-for-type :message message})))
+
+(defn- create-code [body]
   (let [data {:key (:key body) :url (:url body) :name (:name body)
               :city (:city body) :amount-cents (:amountCents body)
               :txid (:txid body) :description (:description body)}]
@@ -100,6 +117,11 @@
                            [{:field (or field :payload) :code :invalid-value
                              :message (ex-message e)}])
             (throw e)))))))
+
+(defn- create [{{body :body} :parameters}]
+  (if-let [problems (misplaced-fields body)]
+    (unprocessable "invalid_field" problems)
+    (create-code body)))
 
 (defn- parse [{{{:keys [payload]} :body} :parameters}]
   (or (invalid-code-response payload)
@@ -200,18 +222,46 @@
    :headers {"Content-Type" "application/json; charset=utf-8"}
    :body (str "{\"code\":\"" code "\",\"problems\":[]}")})
 
+(def max-body-bytes
+  "Maior corpo aceito. O maior pedido válido (payload de 512 caracteres) cabe com folga."
+  8192)
+
+(def ^:private too-large
+  {:status 413
+   :headers {"Content-Type" "application/json; charset=utf-8"}
+   :body (str "{\"code\":\"payload_too_large\",\"problems\":[{\"field\":\"body\","
+              "\"code\":\"payload_too_large\",\"message\":\"Corpo da requisição passa de "
+              max-body-bytes " bytes\"}]}")})
+
+(defn wrap-body-limit
+  "Recusa com 413 corpo acima de max-body-bytes: pelo Content-Length declarado ou, sem ele
+  (chunked), lendo no máximo um byte além do limite. O handler recebe o corpo já em memória."
+  [handler]
+  (fn [request]
+    (let [declared (some-> (get-in request [:headers "content-length"]) str/trim parse-long)
+          body     (:body request)]
+      (cond
+        (and declared (> declared max-body-bytes)) too-large
+        (instance? InputStream body)
+        (let [bytes (.readNBytes ^InputStream body (inc max-body-bytes))]
+          (if (> (alength bytes) max-body-bytes)
+            too-large
+            (handler (assoc request :body (ByteArrayInputStream. bytes)))))
+        :else (handler request)))))
+
 (def app
-  (ring/ring-handler
-   (ring/router
-    routes
-    {:data {:coercion coercion
-            :muuntaja m/instance
-            :middleware [openapi/openapi-feature
-                         muuntaja/format-negotiate-middleware
-                         muuntaja/format-response-middleware
-                         exception-middleware
-                         muuntaja/format-request-middleware
-                         coercion/coerce-request-middleware]}})
-   (ring/create-default-handler
-    {:not-found (constantly (plain-error 404 "not_found"))
-     :method-not-allowed (constantly (plain-error 405 "method_not_allowed"))})))
+  (wrap-body-limit
+   (ring/ring-handler
+    (ring/router
+     routes
+     {:data {:coercion coercion
+             :muuntaja m/instance
+             :middleware [openapi/openapi-feature
+                          muuntaja/format-negotiate-middleware
+                          muuntaja/format-response-middleware
+                          exception-middleware
+                          muuntaja/format-request-middleware
+                          coercion/coerce-request-middleware]}})
+    (ring/create-default-handler
+     {:not-found (constantly (plain-error 404 "not_found"))
+      :method-not-allowed (constantly (plain-error 405 "method_not_allowed"))}))))
