@@ -77,6 +77,7 @@ jobs:
           curl -fsS localhost:8070/v1/brcode/qr -H "$json" -d "{\"payload\":\"$payload\",\"size\":300}" -o qr.png
           file qr.png | grep -q 'PNG image data, 300 x 300'
           curl -fsS localhost:8070/openapi.json | jq -e '.paths | has("/v1/brcode/qr")'
+          curl -fsS localhost:8070/docs/index.html | grep -qi swagger
           ./dev.sh status
       - name: Recusa porta ocupada por outro processo
         run: |
