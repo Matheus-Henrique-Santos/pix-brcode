@@ -1,6 +1,7 @@
 (ns pix.api
   "API HTTP: gerar, ler e desenhar BR Codes Pix."
   (:require [clojure.string :as str]
+            [malli.core :as m]
             [malli.error :as me]
             [muuntaja.core :as m]
             [pix.brcode :as brcode]
@@ -11,7 +12,8 @@
             [reitit.ring :as ring]
             [reitit.ring.coercion :as coercion]
             [reitit.ring.middleware.exception :as exception]
-            [reitit.ring.middleware.muuntaja :as muuntaja])
+            [reitit.ring.middleware.muuntaja :as muuntaja]
+            [reitit.swagger-ui :as swagger-ui])
   (:import (java.io ByteArrayInputStream InputStream)))
 
 ;; ---------------------------------------------------------------- schemas
@@ -28,21 +30,32 @@
    [:problems [:vector Problem]]])
 
 (def CreateRequest
-  [:map {:closed true}
-   [:type [:enum "static" "dynamic"]]
-   [:name [:string {:min 1 :max 200}]]
-   [:city [:string {:min 1 :max 200}]]
-   [:key {:optional true} [:string {:max 100}]]
-   [:url {:optional true} [:string {:max 200}]]
-   [:amountCents {:optional true} [:int {:min 1}]]
-   [:txid {:optional true} [:string {:max 25}]]
-   [:description {:optional true} [:string {:max 99}]]])
+  [:map {:closed true
+         :json-schema/example {:type "static" :key "52998224725" :name "Joao da Silva"
+                               :city "Recife" :amountCents 1050 :txid "PEDIDO42"}}
+   [:type {:description "static: chave Pix no código; dynamic: URL da cobrança do PSP (uso único)"}
+    [:enum "static" "dynamic"]]
+   [:name {:description "Nome do recebedor (sem acento no código; cortado em 25 caracteres)"}
+    [:string {:min 1 :max 200}]]
+   [:city {:description "Cidade do recebedor (cortada em 15 caracteres)"} [:string {:min 1 :max 200}]]
+   [:key {:optional true :description "Só no estático: CPF, CNPJ, e-mail, +55 telefone ou EVP"}
+    [:string {:max 100}]]
+   [:url {:optional true :description "Só no dinâmico: URL HTTPS da cobrança (até 77 caracteres sem https://)"}
+    [:string {:max 200}]]
+   [:amountCents {:optional true :description "Valor em centavos (1050 = R$ 10,50)"} [:int {:min 1}]]
+   [:txid {:optional true :description "Só no estático: 1 a 25 letras ou dígitos (padrão ***)"}
+    [:string {:max 25}]]
+   [:description {:optional true :description "Texto exibido ao pagador (só no estático)"}
+    [:string {:max 99}]]])
 
 (def CreateResponse
   [:map [:payload :string]])
 
 (def ParseRequest
-  [:map {:closed true} [:payload [:string {:max 512}]]])
+  [:map {:closed true
+         :json-schema/example {:payload (str "00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-426655440000"
+                                             "5204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***63041D3D")}}
+   [:payload {:description "Texto copia e cola do BR Code"} [:string {:max 512}]]])
 
 (def ParseResponse
   [:map
@@ -59,8 +72,8 @@
 
 (def QrRequest
   [:map {:closed true}
-   [:payload [:string {:max 512}]]
-   [:size {:optional true} [:int {:min qr/min-size :max qr/max-size}]]])
+   [:payload {:description "BR Code válido (é conferido antes de desenhar)"} [:string {:max 512}]]
+   [:size {:optional true :description "Lado da imagem em pixels"} [:int {:min qr/min-size :max qr/max-size}]]])
 
 ;; ---------------------------------------------------------------- helpers
 
@@ -142,9 +155,34 @@
 
 ;; ---------------------------------------------------------------- app
 
+(defn- limits-message
+  "Mensagem de limite: tamanho do texto ou faixa do número."
+  [schema value]
+  (let [{:keys [min max]} (m/properties schema)
+        texto? (string? value)
+        n (if texto? (count value) value)]
+    (cond
+      (and min (< n min)) (if texto? (str "deve ter no mínimo " min " caractere(s)") (str "deve ser no mínimo " min))
+      (and max (> n max)) (if texto? (str "deve ter no máximo " max " caracteres") (str "deve ser no máximo " max))
+      :else "valor inválido")))
+
+(def ^:private pt-br-errors
+  "Mensagens dos erros de schema em português (as padrão do malli são em inglês)."
+  (merge me/default-errors
+         {::m/missing-key {:error/message "campo obrigatório"}
+          ::m/extra-key {:error/message "campo não permitido"}
+          ::m/invalid-type {:error/message "tipo inválido"}
+          :map {:error/message "deve ser um objeto JSON"}
+          :enum {:error/fn (fn [{:keys [schema]} _]
+                             (str "deve ser um de: " (str/join ", " (m/children schema))))}
+          :string {:error/fn (fn [{:keys [schema value]} _]
+                               (if (string? value) (limits-message schema value) "deve ser texto"))}
+          :int {:error/fn (fn [{:keys [schema value]} _]
+                            (if (int? value) (limits-message schema value) "deve ser um número inteiro"))}}))
+
 (defn- request-coercion-error [e _request]
   (let [{:keys [errors value]} (ex-data e)
-        humanized (try (me/humanize {:value value :errors errors})
+        humanized (try (me/humanize {:value value :errors errors} {:errors pt-br-errors})
                        (catch Exception _ "valor inválido"))]
     {:status 400
      :body {:code "invalid_request"
@@ -183,8 +221,10 @@
   (rcm/create (assoc rcm/default-options :strip-extra-keys false)))
 
 (def ^:private error-responses
-  {400 {:description "Corpo inválido" :body ErrorBody}
-   422 {:description "Dados recusados pelas regras do BR Code" :body ErrorBody}})
+  {400 {:description "Corpo inválido (invalid_request: campo desconhecido, tipo errado, JSON malformado)" :body ErrorBody}
+   413 {:description "Corpo acima de 8 KB (payload_too_large)" :body ErrorBody}
+   422 {:description "Dados recusados pelas regras do BR Code (invalid_field ao gerar, invalid_code ao ler)" :body ErrorBody}
+   500 {:description "Erro inesperado (internal_error)" :body ErrorBody}})
 
 (def routes
   [["/openapi.json"
@@ -192,7 +232,10 @@
            :openapi {:openapi "3.1.0"
                      :info {:title "pix-brcode"
                             :version "1.0.0"
-                            :description "Gera, lê e desenha BR Codes Pix (padrão EMV do Banco Central)."}}
+                            :description (str "Gera, lê e desenha BR Codes Pix (padrão EMV do Banco Central). "
+                                              "Erros: {code, problems: [{field, code, message}]}; "
+                                              "404 not_found e 405 method_not_allowed fora das rotas. "
+                                              "Swagger UI em /docs.")}}
            :handler (openapi/create-openapi-handler)}}]
    ["/health"
     {:get {:no-doc true
@@ -212,7 +255,8 @@
     ["/qr"
      {:post {:summary "Imagem PNG do QR Code de um BR Code válido"
              :parameters {:body QrRequest}
-             :responses (merge {200 {:description "Imagem PNG (image/png)"}} error-responses)
+             :responses (merge {200 {:description "Imagem PNG do QR Code"}} error-responses)
+             :openapi {:responses {200 {:content {"image/png" {:schema {:type "string" :format "binary"}}}}}}
              :handler qr-code}}]]])
 
 (defn- plain-error
@@ -262,6 +306,8 @@
                           exception-middleware
                           muuntaja/format-request-middleware
                           coercion/coerce-request-middleware]}})
-    (ring/create-default-handler
-     {:not-found (constantly (plain-error 404 "not_found"))
-      :method-not-allowed (constantly (plain-error 405 "method_not_allowed"))}))))
+    (ring/routes
+     (swagger-ui/create-swagger-ui-handler {:path "/docs" :url "/openapi.json"})
+     (ring/create-default-handler
+      {:not-found (constantly (plain-error 404 "not_found"))
+       :method-not-allowed (constantly (plain-error 405 "method_not_allowed"))})))))

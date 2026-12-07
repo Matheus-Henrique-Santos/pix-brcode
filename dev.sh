@@ -54,6 +54,7 @@ case "$acao" in
     echo "pix-brcode no ar (API pública, sem login):"
     echo "  Saúde:   http://localhost:${APP_PORT}/health"
     echo "  OpenAPI: http://localhost:${APP_PORT}/openapi.json"
+    echo "  Swagger: http://localhost:${APP_PORT}/docs"
     echo "  Exemplo: curl -s http://localhost:${APP_PORT}/v1/brcode -H 'content-type: application/json' \\"
     echo "             -d '{\"type\":\"static\",\"key\":\"fulano@exemplo.com\",\"name\":\"Fulano\",\"city\":\"Recife\",\"amountCents\":1050}'"
     ;;

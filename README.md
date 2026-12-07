@@ -31,7 +31,8 @@ clojure -T:build uber   # target/pix-brcode.jar
 | POST | `/v1/brcode` | Gera o copia e cola (`type`: `static` ou `dynamic`) |
 | POST | `/v1/brcode/parse` | Lê e valida; 422 com todos os problemas por campo |
 | POST | `/v1/brcode/qr` | PNG do QR Code (`size` 128–1024, padrão 320) |
-| GET | `/openapi.json` | Especificação OpenAPI 3.1 |
+| GET | `/openapi.json` | Especificação OpenAPI 3.1 (com descrições e exemplos) |
+| GET | `/docs` | Swagger UI para testar a API no navegador |
 | GET | `/health` | `{"status":"UP"}` |
 
 ```bash
@@ -57,6 +58,15 @@ malformado), `413 payload_too_large` para corpo acima de 8 KB e `422` para regra
 `url` no estático, `key`/`txid` no dinâmico → `422` com `not_allowed_for_type`. Ao ler, o txid
 (62.05) precisa ser `***` ou ter de 1 a 25 letras/dígitos.
 Dinheiro trafega sempre em centavos inteiros (`amountCents`).
+
+| HTTP | `code` | `problems[].code` mais comuns |
+|---|---|---|
+| 400 | `invalid_request` | `invalid_value` (mensagem em português: "campo obrigatório", "campo não permitido", "deve ter no máximo 25 caracteres"…), `malformed_json` |
+| 404 / 405 | `not_found` / `method_not_allowed` | — (rota ou método inexistente) |
+| 413 | `payload_too_large` | `payload_too_large` |
+| 422 | `invalid_field` (gerar) | `invalid_value`, `not_allowed_for_type` |
+| 422 | `invalid_code` (ler) | `crc_mismatch`, `crc_missing`, `invalid_key`, `non_canonical_key`, `missing_pix_account`, `key_and_url`, `invalid_charset`, `too_long`, `missing`, `invalid_value`, `duplicate_field` |
+| 500 | `internal_error` | — (nunca esperado: coberto por testes de propriedade) |
 
 ## Rodar localmente
 

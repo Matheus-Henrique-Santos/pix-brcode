@@ -1,5 +1,6 @@
 (ns pix.api-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [clojure.test.check.clojure-test :refer [defspec]]
             [clojure.test.check.generators :as gen]
             [clojure.test.check.properties :as prop]
@@ -164,3 +165,23 @@
 (defspec parse-never-answers-500 300
   (prop/for-all [payload gen-payload]
     (contains? #{200 422} (:status (call :post "/v1/brcode/parse" {:payload payload})))))
+
+(deftest schema-errors-in-portuguese
+  (let [resp (call :post "/v1/brcode" {:type "outro" :name "" :amountCents 0 :extra 1})
+        by-field (into {} (map (juxt :field :message)) (get-in resp [:body :problems]))]
+    (is (= 400 (:status resp)))
+    (is (= "deve ser um de: static, dynamic" (by-field "type")))
+    (is (= "deve ter no mínimo 1 caractere(s)" (by-field "name")))
+    (is (= "campo obrigatório" (by-field "city")))
+    (is (= "deve ser no mínimo 1" (by-field "amountCents")))
+    (is (= "campo não permitido" (by-field "extra")))))
+
+(deftest openapi-and-swagger-ui
+  (let [spec (:body (call :get "/openapi.json"))
+        qr   (get-in spec [:paths (keyword "/v1/brcode/qr") :post :responses])]
+    (is (= "3.1.0" (:openapi spec)))
+    (is (contains? (get-in qr [(keyword "200") :content]) :image/png))
+    (is (every? #(contains? qr (keyword %)) ["400" "413" "422" "500"]))
+    (is (str/includes? (pr-str spec) "PEDIDO42") "exemplo do corpo de criação na especificação"))
+  (let [docs (api/app {:request-method :get :uri "/docs/index.html"})]
+    (is (= 200 (:status docs)))))

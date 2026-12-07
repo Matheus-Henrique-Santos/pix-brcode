@@ -83,6 +83,7 @@ function Start-Stack {
     Write-Host 'pix-brcode no ar (API pública, sem login):' -ForegroundColor Green
     Write-Host "  Saúde:   http://localhost:$($valores.APP_PORT)/health"
     Write-Host "  OpenAPI: http://localhost:$($valores.APP_PORT)/openapi.json"
+    Write-Host "  Swagger: http://localhost:$($valores.APP_PORT)/docs"
     Write-Host "  Exemplo: Invoke-RestMethod -Method Post http://localhost:$($valores.APP_PORT)/v1/brcode -ContentType 'application/json' -Body '{`"type`":`"static`",`"key`":`"fulano@exemplo.com`",`"name`":`"Fulano`",`"city`":`"Recife`",`"amountCents`":1050}'"
 }
 
