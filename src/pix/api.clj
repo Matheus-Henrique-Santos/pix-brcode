@@ -1,7 +1,7 @@
 (ns pix.api
   "API HTTP: gerar, ler e desenhar BR Codes Pix."
   (:require [clojure.string :as str]
-            [malli.core :as m]
+            [malli.core :as mc]
             [malli.error :as me]
             [muuntaja.core :as m]
             [pix.brcode :as brcode]
@@ -158,7 +158,7 @@
 (defn- limits-message
   "Mensagem de limite: tamanho do texto ou faixa do número."
   [schema value]
-  (let [{:keys [min max]} (m/properties schema)
+  (let [{:keys [min max]} (mc/properties schema)
         texto? (string? value)
         n (if texto? (count value) value)]
     (cond
@@ -169,12 +169,12 @@
 (def ^:private pt-br-errors
   "Mensagens dos erros de schema em português (as padrão do malli são em inglês)."
   (merge me/default-errors
-         {::m/missing-key {:error/message "campo obrigatório"}
-          ::m/extra-key {:error/message "campo não permitido"}
-          ::m/invalid-type {:error/message "tipo inválido"}
+         {::mc/missing-key {:error/message "campo obrigatório"}
+          ::mc/extra-key {:error/message "campo não permitido"}
+          ::mc/invalid-type {:error/message "tipo inválido"}
           :map {:error/message "deve ser um objeto JSON"}
           :enum {:error/fn (fn [{:keys [schema]} _]
-                             (str "deve ser um de: " (str/join ", " (m/children schema))))}
+                             (str "deve ser um de: " (str/join ", " (mc/children schema))))}
           :string {:error/fn (fn [{:keys [schema value]} _]
                                (if (string? value) (limits-message schema value) "deve ser texto"))}
           :int {:error/fn (fn [{:keys [schema value]} _]
