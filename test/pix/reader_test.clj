@@ -6,6 +6,7 @@
             [clojure.test.check.properties :as prop]
             [pix.brcode :as brcode]
             [pix.crc16 :as crc]
+            [pix.keys :as pix-keys]
             [pix.reader :as reader]
             [pix.text :as text]
             [pix.tlv :as tlv]))
@@ -115,3 +116,31 @@
           :txid (:txid data)
           :reusable? true}
          (reader/parse (brcode/static-code data))))))
+
+(defn- seal
+  "Fecha um payload em texto com o campo 63 e o CRC certo."
+  [s]
+  (let [body (str s "6304")]
+    (str body (crc/crc16 body))))
+
+(deftest txid-format
+  (let [base (subs manual-example 0 (- (count manual-example) 8))
+        trocar #(seal (str/replace base "62070503***" %))]
+    (is (= [] (reader/problems (trocar "62070503ABC"))))
+    (is (= [{:field :txid :code :invalid-value}]
+           (mapv #(select-keys % [:field :code]) (reader/problems (trocar "62090505AB-CD")))))
+    (is (= [:invalid-value]
+           (mapv :code (reader/problems (trocar (str "6230" "0526" (apply str (repeat 26 "A"))))))))))
+
+(defspec reader-never-throws-on-mutations 500
+  (prop/for-all [[i c] (gen/tuple (gen/choose 0 (dec (count manual-example))) gen/char)]
+    (let [mutated (str (subs manual-example 0 i) c (subs manual-example (inc i)))]
+      (vector? (reader/problems mutated)))))
+
+(deftest keys-ignore-the-jvm-locale
+  (let [original (java.util.Locale/getDefault)]
+    (try
+      (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+      (is (= {:type :email :value "info@exemplo.com"} (pix-keys/parse "INFO@EXEMPLO.COM")))
+      (is (= :evp (:type (pix-keys/parse "123E4567-E12B-12D1-A456-426655440000"))))
+      (finally (java.util.Locale/setDefault original)))))

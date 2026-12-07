@@ -1,7 +1,12 @@
 (ns pix.api-test
   (:require [clojure.test :refer [deftest is testing]]
+            [clojure.test.check.clojure-test :refer [defspec]]
+            [clojure.test.check.generators :as gen]
+            [clojure.test.check.properties :as prop]
             [jsonista.core :as json]
-            [pix.api :as api])
+            [malli.generator :as mg]
+            [pix.api :as api]
+            [pix.crc16])
   (:import (com.google.zxing BinaryBitmap)
            (com.google.zxing.client.j2se BufferedImageLuminanceSource)
            (com.google.zxing.common HybridBinarizer)
@@ -113,3 +118,49 @@
     (is (= "3.1.0" (:openapi spec)))
     (is (= #{"/v1/brcode" "/v1/brcode/parse" "/v1/brcode/qr"}
            (set (map #(subs (str %) 1) (keys (:paths spec))))))))
+
+(deftest body-limit
+  (testing "corpo de 9 KB → 413 sem chegar à rota"
+    (let [resp (call :post "/v1/brcode/parse" {:payload (apply str (repeat 9216 "x"))})]
+      (is (= 413 (:status resp)))
+      (is (= "payload_too_large" (get-in resp [:body :code])))))
+  (testing "Content-Length declarado acima do limite → 413 sem ler o corpo"
+    (let [resp (api/app (-> (request :post "/v1/brcode/parse" {:payload manual-example})
+                            (assoc-in [:headers "content-length"] "100000")))]
+      (is (= 413 (:status resp)))))
+  (testing "corpo no limite segue para a validação normal"
+    (is (= 200 (:status (call :post "/v1/brcode/parse" {:payload manual-example}))))))
+
+(deftest fields-that-do-not-belong-to-the-type
+  (let [resp (call :post "/v1/brcode" {:type "static" :key "52998224725" :url "psp.com/x"
+                                       :name "A" :city "B"})]
+    (is (= 422 (:status resp)))
+    (is (= [{:field "url" :code "not_allowed_for_type"}]
+           (mapv #(select-keys % [:field :code]) (get-in resp [:body :problems])))))
+  (let [resp (call :post "/v1/brcode" {:type "dynamic" :url "psp.com/x" :key "52998224725"
+                                       :txid "ABC" :name "A" :city "B"})]
+    (is (= 422 (:status resp)))
+    (is (= #{"key" "txid"} (set (map :field (get-in resp [:body :problems])))))))
+
+(deftest problem-fields-are-camel-case
+  (let [sem-conta (str "000201" "5204000053039865802BR5901A6001B62070503***6304")
+        payload   (str sem-conta (pix.crc16/crc16 sem-conta))
+        fields    (set (map :field (get-in (call :post "/v1/brcode/parse" {:payload payload}) [:body :problems])))]
+    (is (contains? fields "merchantAccount"))
+    (is (every? #(re-matches #"[a-z][A-Za-z0-9]*" %) fields))))
+
+(defspec create-never-answers-500 200
+  (prop/for-all [body (mg/generator api/CreateRequest)]
+    (contains? #{200 422} (:status (call :post "/v1/brcode" body)))))
+
+(def ^:private gen-payload
+  "Textos aleatórios e mutações de um BR Code válido (troca um caractere, corta o fim)."
+  (gen/one-of [gen/string
+               gen/string-ascii
+               (gen/fmap (fn [[i c]] (str (subs manual-example 0 i) c (subs manual-example (inc i))))
+                         (gen/tuple (gen/choose 0 (dec (count manual-example))) gen/char))
+               (gen/fmap #(subs manual-example 0 %) (gen/choose 0 (count manual-example)))]))
+
+(defspec parse-never-answers-500 300
+  (prop/for-all [payload gen-payload]
+    (contains? #{200 422} (:status (call :post "/v1/brcode/parse" {:payload payload})))))

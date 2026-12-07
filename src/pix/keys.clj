@@ -1,7 +1,8 @@
 (ns pix.keys
   "Chaves Pix: classificação e validação dos cinco tipos aceitos pelo DICT
   (CPF, CNPJ, e-mail, telefone e chave aleatória/EVP)."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [pix.text :as text]))
 
 (defn- digit-values
   "Valor de cada caractere no cálculo do dígito verificador. Para o CNPJ
@@ -63,7 +64,7 @@
     (let [k (str/trim key)]
       (cond
         (str/includes? k "@")
-        (let [v (str/lower-case k)]
+        (let [v (text/lower k)]
           (when (and (<= (count v) max-length) (re-matches email-re v))
             {:type :email :value v}))
 
@@ -72,11 +73,11 @@
           (when (re-matches #"\+55[1-9]{2}9?\d{8}" v)
             {:type :phone :value v}))
 
-        (re-matches evp-re (str/lower-case k))
-        {:type :evp :value (str/lower-case k)}
+        (re-matches evp-re (text/lower k))
+        {:type :evp :value (text/lower k)}
 
         :else
-        (let [v (str/upper-case (str/replace k #"[.\-/\s]" ""))]
+        (let [v (text/upper (str/replace k #"[.\-/\s]" ""))]
           (cond
             (cpf-valid? v)  {:type :cpf :value v}
             (cnpj-valid? v) {:type :cnpj :value v}))))))
