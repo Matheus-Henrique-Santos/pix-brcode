@@ -46,6 +46,8 @@ jobs:
       - uses: actions/checkout@v5
       - name: ShellCheck
         run: shellcheck dev.sh
+      - name: Testes do motor da validação (validate/runner.mjs)
+        run: node --test validate/runner.test.mjs
       - name: Parser e PSScriptAnalyzer do dev.ps1
         shell: pwsh
         run: |
@@ -79,6 +81,26 @@ jobs:
           curl -fsS localhost:8070/openapi.json | jq -e '.paths | has("/v1/brcode/qr")'
           curl -fsS localhost:8070/docs/index.html | grep -qi swagger
           ./dev.sh status
+      - name: dev.sh validate e dev.ps1 Validate na mesma stack
+        run: |
+          set -o pipefail
+          ./dev.sh validate | tee validate.txt
+          grep -q 'Validação: 8/8 fluxos ok' validate.txt
+          pwsh -NoProfile -File ./dev.ps1 Validate | tee validate-ps.txt
+          grep -q 'Validação: 8/8 fluxos ok' validate-ps.txt
+          cat validacao/*/relatorio.md
+          if node validate/validate.mjs --base-url http://127.0.0.1:1 --out "$RUNNER_TEMP/falha" > falha.txt; then
+            cat falha.txt; exit 1
+          fi
+          grep -q 'FALHOU' falha.txt
+      - name: Guarda o relatório da validação
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validacao
+          path: validacao
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Recusa porta ocupada por outro processo
         run: |
           ./dev.sh down

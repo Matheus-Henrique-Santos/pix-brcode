@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sobe o pix-brcode localmente (Linux/WSL). Uso: ./dev.sh [up|down|reset|logs|status]
+# Sobe o pix-brcode localmente (Linux/WSL). Uso: ./dev.sh [up|down|reset|logs|status|validate]
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -42,21 +42,36 @@ avisar_mnt_c() {
   fi
 }
 
+subir() {
+  checar_docker
+  ler_env
+  avisar_mnt_c
+  checar_portas
+  echo "Subindo a stack (o primeiro build baixa as dependências do Clojure; pode levar alguns minutos)..."
+  docker compose up -d --build --wait
+  echo
+  echo "pix-brcode no ar (API pública, sem login):"
+  echo "  Saúde:   http://localhost:${APP_PORT}/health"
+  echo "  OpenAPI: http://localhost:${APP_PORT}/openapi.json"
+  echo "  Swagger: http://localhost:${APP_PORT}/docs"
+  echo "  Exemplo: curl -s http://localhost:${APP_PORT}/v1/brcode -H 'content-type: application/json' \\"
+  echo "             -d '{\"type\":\"static\",\"key\":\"fulano@exemplo.com\",\"name\":\"Fulano\",\"city\":\"Recife\",\"amountCents\":1050}'"
+}
+
+# Confere a API de ponta a ponta (validate/validate.mjs); sobe a stack antes, se preciso.
+validar() {
+  command -v node >/dev/null 2>&1 || falha "Node.js não encontrado (a validação usa Node 20+). Instale com 'nvm install --lts'."
+  ler_env
+  curl -fsS "http://localhost:${APP_PORT}/health" >/dev/null 2>&1 || subir
+  node validate/validate.mjs --base-url "http://localhost:${APP_PORT}"
+}
+
 case "$acao" in
   up)
-    checar_docker
-    ler_env
-    avisar_mnt_c
-    checar_portas
-    echo "Subindo a stack (o primeiro build baixa as dependências do Clojure; pode levar alguns minutos)..."
-    docker compose up -d --build --wait
-    echo
-    echo "pix-brcode no ar (API pública, sem login):"
-    echo "  Saúde:   http://localhost:${APP_PORT}/health"
-    echo "  OpenAPI: http://localhost:${APP_PORT}/openapi.json"
-    echo "  Swagger: http://localhost:${APP_PORT}/docs"
-    echo "  Exemplo: curl -s http://localhost:${APP_PORT}/v1/brcode -H 'content-type: application/json' \\"
-    echo "             -d '{\"type\":\"static\",\"key\":\"fulano@exemplo.com\",\"name\":\"Fulano\",\"city\":\"Recife\",\"amountCents\":1050}'"
+    subir
+    ;;
+  validate)
+    validar
     ;;
   down)
     checar_docker
@@ -86,6 +101,6 @@ case "$acao" in
     fi
     ;;
   *)
-    falha "ação desconhecida: $acao (use up, down, reset, logs ou status)"
+    falha "ação desconhecida: $acao (use up, down, reset, logs, status ou validate)"
     ;;
 esac
