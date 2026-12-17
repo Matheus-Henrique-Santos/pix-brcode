@@ -133,7 +133,7 @@ pública, sem login.
 git clone https://github.com/Matheus-Henrique-Santos/pix-brcode.git
 cd pix-brcode
 .\dev.ps1                 # sobe, espera o /health e imprime as URLs
-.\dev.ps1 -Acao Status    # Down | Reset | Logs | Status
+.\dev.ps1 -Acao Status    # Down | Reset | Logs | Status | Validate
 ```
 
 Se o Windows recusar com "a execução de scripts foi desabilitada", libere scripts locais
@@ -145,12 +145,33 @@ para o seu usuário uma vez (`Set-ExecutionPolicy -Scope CurrentUser RemoteSigne
 ```bash
 git clone https://github.com/Matheus-Henrique-Santos/pix-brcode.git ~/pix-brcode
 cd ~/pix-brcode
-./dev.sh                  # up | down | reset | logs | status
+./dev.sh                  # up | down | reset | logs | status | validate
 ```
 
 Os scripts conferem se o Docker está rodando e se a porta está livre (mensagem clara se
 outro processo estiver nela) e avisam se, no WSL, o projeto estiver em `/mnt/c` (lento).
 O CI roda o `./dev.sh` de verdade e faz gerar → ler → desenhar pela API.
+
+### Validar no seu PC
+
+Um comando sobe a stack (se ainda não estiver no ar) e percorre a API como um cliente faria: exemplo do manual do Banco Central, código estático e dinâmico gerado e lido de volta, QR Code em PNG, código adulterado, chave inválida, nome cortado e corpo grande demais.
+
+```bash
+./dev.sh validate          # WSL / Linux
+```
+
+```powershell
+.\dev.ps1 Validate         # Windows (PowerShell 5.1 ou 7)
+```
+
+Precisa do **Node.js 20+** (Windows: `winget install OpenJS.NodeJS.LTS`; WSL: `nvm install --lts`), sem instalar pacote nenhum. Cada fluxo sai com ✓ ou ✗ e o motivo, e no fim vem o resumo:
+
+```text
+Validação: 8/8 fluxos ok
+Relatório: validacao/2026-12-17_2105/relatorio.md
+```
+
+A pasta `validacao/<data>/` (fora do Git) guarda `relatorio.md`, `resultado.json`, `copia-e-cola.txt` e `qr.png` (dá para abrir e ler com o app do banco; a chave é fictícia, não confirme). O código de saída é diferente de 0 se algum fluxo falhar. O CI roda os dois scripts a cada mudança.
 
 ## Como o BR Code funciona
 

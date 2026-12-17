@@ -4,11 +4,12 @@
 .EXAMPLE
     .\dev.ps1                # sobe
     .\dev.ps1 -Acao Status
+    .\dev.ps1 Validate       # confere a API de ponta a ponta
     .\dev.ps1 -Acao Reset -Sim
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Up', 'Down', 'Reset', 'Logs', 'Status')]
+    [ValidateSet('Up', 'Down', 'Reset', 'Logs', 'Status', 'Validate')]
     [string]$Acao = 'Up',
     [switch]$Sim
 )
@@ -87,8 +88,26 @@ function Start-Stack {
     Write-Host "  Exemplo: Invoke-RestMethod -Method Post http://localhost:$($valores.APP_PORT)/v1/brcode -ContentType 'application/json' -Body '{`"type`":`"static`",`"key`":`"fulano@exemplo.com`",`"name`":`"Fulano`",`"city`":`"Recife`",`"amountCents`":1050}'"
 }
 
+# Confere a API de ponta a ponta (validate/validate.mjs); sobe a stack antes, se preciso.
+function Invoke-Validate {
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        Stop-ComErro "Node.js não encontrado (a validação usa Node 20+). Instale com 'winget install OpenJS.NodeJS.LTS' e abra outro terminal."
+    }
+    $valores = Read-DevEnv
+    $url = "http://localhost:$($valores.APP_PORT)"
+    try {
+        Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$url/health" | Out-Null
+    } catch {
+        Start-Stack
+    }
+    $argumentos = @('validate/validate.mjs', '--base-url', $url)
+    & node @argumentos
+    exit $LASTEXITCODE
+}
+
 switch ($Acao) {
     'Up' { Start-Stack }
+    'Validate' { Invoke-Validate }
     'Down' { Test-Docker; docker compose down }
     'Reset' {
         Test-Docker
