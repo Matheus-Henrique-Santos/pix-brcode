@@ -55,8 +55,12 @@ Erros seguem um formato só: `{"code": "...", "problems": [{"field", "code", "me
 malformado), `413 payload_too_large` para corpo acima de 8 KB e `422` para regra do BR Code
 (`invalid_field` ao gerar, `invalid_code` ao ler). `field` vem sempre em camelCase, como no JSON
 (`amountCents`, `merchantAccount`). Campo que não vale para o tipo é recusado em vez de ignorado:
-`url` no estático, `key`/`txid` no dinâmico → `422` com `not_allowed_for_type`. Ao ler, o txid
-(62.05) precisa ser `***` ou ter de 1 a 25 letras/dígitos.
+`url` no estático, `key`/`txid` no dinâmico → `422` com `not_allowed_for_type`. Ao ler um código estático, o txid
+(62.05) precisa ser `***` ou ter de 1 a 25 letras/dígitos. No dinâmico, valor e txid escritos no código
+não são conferidos: o manual do Banco Central manda ignorá-los, porque valem os da cobrança na `url`.
+
+QR Code de Pix Automático traz `recurrenceUrl`, o endereço da autorização. Se ele não pede nenhum
+pagamento agora, `type` é `recurrence`; se pede, é `static` ou `dynamic` como nos demais.
 Dinheiro trafega sempre em centavos inteiros (`amountCents`).
 
 | HTTP | `code` | `problems[].code` mais comuns |
@@ -240,7 +244,7 @@ dados ou lança `ex-info` com `:pix/problems`. São conferidos: TLV bem formado,
 no início, CRC no fim, conta Pix em qualquer template 26–51 com o GUI do Pix, chave válida
 (estático) ou URL (dinâmico), MCC, moeda 986, valor com ponto decimal, país BR, nome e
 cidade, campos repetidos, e os limites do manual (nome ≤ 25, cidade ≤ 15, URL sem esquema
-≤ 77, só ASCII, 62.05 obrigatório). A chave tem de estar no formato do DICT: `529.982.247-25`
+≤ 77, só ASCII, 62.05 obrigatório no estático). A chave tem de estar no formato do DICT: `529.982.247-25`
 ou e-mail em maiúsculas são apontados como `non_canonical_key` (o `/qr` só desenha código válido).
 
 ### TLV e CRC

@@ -34,12 +34,13 @@
                     (str "CRC " value " não confere com o conteúdo (esperado "
                          expected ")"))])))))
 
-(defn- pix-account
-  "Primeiro template de conta (26–51) cujo GUI é o do Pix."
-  [fields]
+(defn- pix-template
+  "Primeiro template com id de `from` a `to` cujo GUI é o do Pix: a conta (26–51)
+  ou a recorrência do Pix Automático (80–99)."
+  [fields from to]
   (some (fn [{:keys [id value]}]
           (when (and (vector? value)
-                     (<= 26 (parse-long id) 51)
+                     (<= from (parse-long id) to)
                      (some-> (value-of value "00") text/lower (= gui)))
             value))
         fields))
@@ -63,7 +64,8 @@
       (try
         (let [fields  (tlv/decode-tree s)
               top     #(value-of fields %)
-              account (pix-account fields)
+              account (pix-template fields 26 51)
+              rec-url (some-> (pix-template fields 80 99) (value-of "25"))
               poi     (top "01")
               pix-key (some-> account (value-of "01"))
               url     (some-> account (value-of "25"))
@@ -71,6 +73,11 @@
               amount  (top "54")
               cents   (some-> amount amount-cents)
               txid    (some-> (top "62") (value-of "05"))
+              ;; No dinâmico e na recorrência, valor e txid vêm da cobrança e os escritos
+              ;; aqui são ignorados (manual 2.10.0, seção 2.7): não derrubam o código.
+              static? (and (not url) (not (and rec-url (not pix-key))))
+              bad-url? #(or (> (count %) 77)
+                            (re-find #"^[A-Za-z][A-Za-z0-9+.\-]*://" %))
               checks  [(when-not (and (= "00" (:id (first fields))) (= "01" (top "00")))
                          (problem :payload-format :invalid-format
                                   "O payload deve começar com o campo 00 = 01"))
@@ -80,7 +87,7 @@
                        (when-not account
                          (problem :merchant-account :missing-pix-account
                                   "Nenhuma conta Pix (GUI br.gov.bcb.pix) nos campos 26–51"))
-                       (when (and account (not pix-key) (not url))
+                       (when (and account (not pix-key) (not url) (not rec-url))
                          (problem :merchant-account :missing-key-or-url
                                   "A conta Pix deve ter chave (01) ou URL (25)"))
                        (when (and pix-key (not url) (not parsed))
@@ -92,10 +99,12 @@
                        (when (and pix-key url)
                          (problem :merchant-account :key-and-url
                                   "A conta Pix não pode ter chave (01) e URL (25) ao mesmo tempo"))
-                       (when (and url (or (> (count url) 77)
-                                          (re-find #"^[A-Za-z][A-Za-z0-9+.\-]*://" url)))
+                       (when (and url (bad-url? url))
                          (problem :url :invalid-value
                                   "URL (26.25) deve vir sem esquema e ter até 77 caracteres"))
+                       (when (and rec-url (bad-url? rec-url))
+                         (problem :recurrence-url :invalid-value
+                                  "URL da recorrência (80.25) deve vir sem esquema e ter até 77 caracteres"))
                        (when (re-find #"[^\x20-\x7E]" s)
                          (problem :payload :invalid-charset
                                   "O payload só pode ter caracteres ASCII imprimíveis"))
@@ -103,17 +112,17 @@
                          (problem :name :too-long "Campo 59 (nome) tem mais de 25 caracteres"))
                        (when (some-> (top "60") count (> 15))
                          (problem :city :too-long "Campo 60 (cidade) tem mais de 15 caracteres"))
-                       (when-not txid
+                       (when (and static? (not txid))
                          (problem :txid :missing
                                   "Campo 62.05 (txid) é obrigatório; use *** quando não houver"))
-                       (when (and txid (not= "***" txid) (not (re-matches #"[A-Za-z0-9]{1,25}" txid)))
+                       (when (and static? txid (not= "***" txid) (not (re-matches #"[A-Za-z0-9]{1,25}" txid)))
                          (problem :txid :invalid-value
                                   "Campo 62.05 (txid) deve ser *** ou ter de 1 a 25 letras ou dígitos"))
                        (when-not (some->> (top "52") (re-matches #"\d{4}"))
                          (problem :mcc :invalid-value "Campo 52 (MCC) deve ter 4 dígitos"))
                        (when-not (= "986" (top "53"))
                          (problem :currency :invalid-value "Campo 53 (moeda) deve ser 986 (BRL)"))
-                       (when (and amount (not (some-> cents pos?)))
+                       (when (and static? amount (not (some-> cents pos?)))
                          (problem :amount :invalid-value
                                   (str "Valor inválido: " amount " (use ponto, ex.: 10.50)")))
                        (when-not (= "BR" (top "58"))
@@ -124,12 +133,13 @@
                          (problem :city :missing "Campo 60 (cidade) é obrigatório"))]]
           {:data (into {}
                        (remove (comp nil? val))
-                       {:type         (cond url :dynamic pix-key :static)
+                       {:type         (cond url :dynamic pix-key :static rec-url :recurrence)
                         :key          (when-not url (:value parsed))
                         :key-type     (when-not url (:type parsed))
                         :url          url
+                        :recurrence-url rec-url
                         :description  (some-> account (value-of "02"))
-                        :amount-cents cents
+                        :amount-cents (when (some-> cents pos?) cents)
                         :name         (top "59")
                         :city         (top "60")
                         :txid         txid
@@ -154,7 +164,8 @@
   {:type :static, :key \"…\", :key-type :evp, :name \"…\", :city \"…\",
    :amount-cents 1050, :txid \"…\", :description \"…\", :reusable? true}
 
-  (dinâmico traz :url no lugar de :key). Se houver problemas, lança ex-info
+  (dinâmico traz :url no lugar de :key; Pix Automático traz :recurrence-url, e o tipo
+  é :recurrence quando só pede a autorização, sem pagamento agora). Se houver problemas, lança ex-info
   com `:pix/error :invalid-code` e `:pix/problems`."
   [s]
   (let [{:keys [data problems]} (analyze s)]
