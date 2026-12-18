@@ -94,6 +94,13 @@
                           [:body :payload])]
       (is (= {:type "dynamic" :url "psp.exemplo.com/qr/v2/abc" :name "Loja" :city "Natal"
               :txid "***" :reusable false}
+             (:body (call :post "/v1/brcode/parse" {:payload payload}))))))
+  (testing "Pix Automático só com a autorização (exemplo do manual)"
+    (let [payload (str "00020126180014br.gov.bcb.pix5204000053039865802BR5913Fulano de Tal6008BRASILIA"
+                       "62070503***80740014br.gov.bcb.pix2552pix.example.com/rec/"
+                       "2353c790eefb11eaadc10242ac1200026304F2DA")]
+      (is (= {:type "recurrence" :name "Fulano de Tal" :city "BRASILIA" :txid "***" :reusable true
+              :recurrenceUrl "pix.example.com/rec/2353c790eefb11eaadc10242ac120002"}
              (:body (call :post "/v1/brcode/parse" {:payload payload})))))))
 
 (deftest errors

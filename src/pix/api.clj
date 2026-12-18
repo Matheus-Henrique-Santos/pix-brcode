@@ -63,11 +63,13 @@
 
 (def ParseResponse
   [:map
-   [:type [:enum "static" "dynamic"]]
+   [:type {:description "static: chave Pix; dynamic: URL da cobrança; recurrence: só autoriza o Pix Automático, sem pagamento agora"}
+    [:enum "static" "dynamic" "recurrence"]]
    [:key {:optional true} :string]
    [:keyType {:optional true} [:enum "cpf" "cnpj" "email" "phone" "evp"]]
    [:url {:optional true} :string]
-   [:amountCents {:optional true} :int]
+   [:recurrenceUrl {:optional true :description "URL da recorrência do Pix Automático, com ou sem pagamento junto"} :string]
+   [:amountCents {:optional true :description "No dinâmico é só informativo: vale o valor da cobrança na URL"} :int]
    [:name :string]
    [:city :string]
    [:txid {:optional true} :string]
@@ -147,14 +149,15 @@
 
 (defn- parse [{{{:keys [payload]} :body} :parameters}]
   (or (invalid-code-response payload)
-      (let [{:keys [key-type amount-cents reusable?] :as data} (reader/parse payload)]
+      (let [{:keys [key-type amount-cents recurrence-url reusable?] :as data} (reader/parse payload)]
         {:status 200
          :body (cond-> (-> data
-                           (dissoc :key-type :amount-cents :reusable?)
+                           (dissoc :key-type :amount-cents :recurrence-url :reusable?)
                            (update :type name)
                            (assoc :reusable reusable?))
-                 key-type     (assoc :keyType (name key-type))
-                 amount-cents (assoc :amountCents amount-cents))})))
+                 key-type       (assoc :keyType (name key-type))
+                 recurrence-url (assoc :recurrenceUrl recurrence-url)
+                 amount-cents   (assoc :amountCents amount-cents))})))
 
 (defn- qr-code [{{{:keys [payload size]} :body} :parameters}]
   (or (invalid-code-response payload)

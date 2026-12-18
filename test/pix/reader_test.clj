@@ -50,6 +50,38 @@
                                              :name "Loja Exemplo" :city "Curitiba"
                                              :amount-cents 1000})))))
 
+(def recurrence-example
+  "Pix Automático só com a autorização: manual 2.10.0, seção 2.8.5.1."
+  (str "00020126180014br.gov.bcb.pix5204000053039865802BR5913Fulano de Tal6008BRASILIA"
+       "62070503***80740014br.gov.bcb.pix2552pix.example.com/rec/"
+       "2353c790eefb11eaadc10242ac1200026304F2DA"))
+
+(deftest reads-pix-automatico
+  (let [url "pix.example.com/rec/2353c790eefb11eaadc10242ac120002"
+        base [[0 "01"] [26 [[0 "br.gov.bcb.pix"] [1 "52998224725"]]]
+              [52 "0000"] [53 "986"] [58 "BR"] [59 "Fulano"] [60 "Recife"] [62 [[5 "***"]]]]
+        template (fn [u] [80 [[0 "br.gov.bcb.pix"] [25 u]]])]
+    (testing "só a autorização, com o exemplo do manual"
+      (is (= {:type :recurrence :recurrence-url url :name "Fulano de Tal" :city "BRASILIA"
+              :txid "***" :reusable? true}
+             (reader/parse recurrence-example))))
+    (testing "junto com um pagamento"
+      (is (= {:type :static :key "52998224725" :recurrence-url url}
+             (select-keys (reader/parse (with-crc (conj base (template url))))
+                          [:type :key :recurrence-url]))))
+    (testing "template livre de outro arranjo não é recorrência"
+      (is (nil? (:recurrence-url (reader/parse (with-crc (conj base [80 [[0 "br.com.outro"] [25 "x"]]])))))))
+    (is (= #{:recurrence-url} (fields (with-crc (conj base (template "https://a.co"))))))
+    (is (= #{:missing-key-or-url}
+           (codes (with-crc (assoc base 1 [26 [[0 "br.gov.bcb.pix"]]])))))))
+
+(deftest dynamic-ignores-amount-and-txid
+  (let [code (with-crc [[0 "01"] [1 "12"] [26 [[0 "br.gov.bcb.pix"] [25 "psp.com/qr/1"]]]
+                        [52 "0000"] [53 "986"] [54 "0.00"] [58 "BR"] [59 "Loja"] [60 "Natal"]
+                        [62 [[5 "AB-CD"]]]])]
+    (is (= [] (reader/problems code)))
+    (is (nil? (:amount-cents (reader/parse code))))))
+
 (deftest crc-problems
   (is (= #{:crc-mismatch} (codes (str/replace manual-example #"1D3D$" "1D3E"))))
   (is (str/includes? (:message (first (reader/problems (str/replace manual-example #"1D3D$" "0000"))))
