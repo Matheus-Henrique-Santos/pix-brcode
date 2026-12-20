@@ -168,7 +168,28 @@
   (let [resp (call :post "/v1/brcode" {:type "dynamic" :url "psp.com/x" :key "52998224725"
                                        :txid "ABC" :name "A" :city "B"})]
     (is (= 422 (:status resp)))
-    (is (= #{"key" "txid"} (set (map :field (get-in resp [:body :problems])))))))
+    (is (= #{"key" "txid"} (set (map :field (get-in resp [:body :problems]))))))
+  (testing "descrição no dinâmico sumia em silêncio"
+    (let [resp (call :post "/v1/brcode" {:type "dynamic" :url "psp.com/qr/1" :name "Loja" :city "Natal"
+                                         :description "Mesa 4"})]
+      (is (= 422 (:status resp)))
+      (is (= [{:field "description" :code "not_allowed_for_type"}]
+             (mapv #(select-keys % [:field :code]) (get-in resp [:body :problems])))))))
+
+(deftest parse-shows-the-withdrawal-facilitator
+  (let [payload "00020126450014br.gov.bcb.pix0111529982247250308123456785204000053039865802BR5906Fulano6006Recife62070503***630418F2"]
+    (is (= {:type "static" :key "52998224725" :withdrawalFacilitator "12345678"}
+           (select-keys (:body (call :post "/v1/brcode/parse" {:payload payload}))
+                        [:type :key :withdrawalFacilitator])))))
+
+(deftest only-json-is-accepted
+  (let [resp (api/app (-> (request :post "/v1/brcode/parse" {:payload manual-example})
+                          (assoc-in [:headers "content-type"] "application/edn")
+                          (assoc :body (ByteArrayInputStream. (.getBytes "{1 2}" "UTF-8")))))]
+    (is (= 400 (:status resp))))
+  (testing "nome do campo desconhecido sai inteiro"
+    (is (= ["a/b"] (->> (call :post "/v1/brcode" {:type "static" :key "52998224725" :name "A" :city "B" "a/b" 1})
+                        :body :problems (map :field))))))
 
 (deftest problem-fields-are-camel-case
   (let [sem-conta (str "000201" "5204000053039865802BR5901A6001B62070503***6304")

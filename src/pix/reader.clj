@@ -34,16 +34,15 @@
                     (str "CRC " value " não confere com o conteúdo (esperado "
                          expected ")"))])))))
 
-(defn- pix-template
-  "Primeiro template com id de `from` a `to` cujo GUI é o do Pix: a conta (26–51)
+(defn- pix-template? [{:keys [value]}]
+  (and (vector? value)
+       (boolean (some-> (value-of value "00") text/lower (= gui)))))
+
+(defn- pix-templates
+  "Templates com id de `from` a `to` cujo GUI é o do Pix: a conta (26–51)
   ou a recorrência do Pix Automático (80–99)."
   [fields from to]
-  (some (fn [{:keys [id value]}]
-          (when (and (vector? value)
-                     (<= from (parse-long id) to)
-                     (some-> (value-of value "00") text/lower (= gui)))
-            value))
-        fields))
+  (mapv :value (filter #(and (pix-template? %) (<= from (parse-long (:id %)) to)) fields)))
 
 (defn- amount-cents [s]
   (when-let [[_ int-part dec-part] (and (<= (count s) 13)
@@ -55,6 +54,17 @@
   (for [[id n] (frequencies (map :id fields)) :when (> n 1)]
     (problem :payload :duplicate-field (str "Campo " id " aparece " n " vezes"))))
 
+(defn- nested-duplicates
+  "Subcampos repetidos nos templates do Pix e no 62. Com duas chaves no campo 26, um app pagaria
+  a primeira e outro a última: o código não diz para onde vai o dinheiro."
+  [fields]
+  (for [{:keys [id value] :as field} fields
+        :when (or (pix-template? field) (and (= "62" id) (vector? value)))
+        [sub n] (frequencies (map :id value))
+        :when (> n 1)]
+    (problem (keyword (str "field-" id)) :duplicate-field
+             (str "Campo " id "." sub " aparece " n " vezes"))))
+
 (defn- analyze
   "Devolve {:data mapa :problems vetor}."
   [raw]
@@ -64,12 +74,15 @@
       (try
         (let [fields  (tlv/decode-tree s)
               top     #(value-of fields %)
-              account (pix-template fields 26 51)
-              rec-url (some-> (pix-template fields 80 99) (value-of "25"))
+              accounts (pix-templates fields 26 51)
+              account (first accounts)
+              recurrences (pix-templates fields 80 99)
+              rec-url (some-> (first recurrences) (value-of "25"))
               poi     (top "01")
               pix-key (some-> account (value-of "01"))
               url     (some-> account (value-of "25"))
               parsed  (some-> pix-key pix-keys/parse)
+              fss     (when-not url (some-> account (value-of "03")))
               amount  (top "54")
               cents   (some-> amount amount-cents)
               txid    (some-> (top "62") (value-of "05"))
@@ -87,6 +100,15 @@
                        (when-not account
                          (problem :merchant-account :missing-pix-account
                                   "Nenhuma conta Pix (GUI br.gov.bcb.pix) nos campos 26–51"))
+                       (when (> (count accounts) 1)
+                         (problem :merchant-account :duplicate-field
+                                  (str "Há " (count accounts) " contas Pix nos campos 26–51; só pode haver uma")))
+                       (when (> (count recurrences) 1)
+                         (problem :recurrence-url :duplicate-field
+                                  (str "Há " (count recurrences) " recorrências Pix nos campos 80–99; só pode haver uma")))
+                       (when (and fss (not (re-matches #"[0-9A-Z]{8}" fss)))
+                         (problem :withdrawal-facilitator :invalid-value
+                                  "Campo 26.03 (ISPB do facilitador de Pix Saque) deve ter 8 posições"))
                        (when (and account (not pix-key) (not url) (not rec-url))
                          (problem :merchant-account :missing-key-or-url
                                   "A conta Pix deve ter chave (01) ou URL (25)"))
@@ -138,6 +160,7 @@
                         :key-type     (when-not url (:type parsed))
                         :url          url
                         :recurrence-url rec-url
+                        :withdrawal-facilitator fss
                         :description  (some-> account (value-of "02"))
                         :amount-cents (when (some-> cents pos?) cents)
                         :name         (top "59")
@@ -146,6 +169,7 @@
                         :reusable?    (not= "12" poi)})
            :problems (vec (concat (crc-problems s fields)
                                   (duplicates fields)
+                                  (nested-duplicates fields)
                                   (remove nil? checks)))})
         (catch clojure.lang.ExceptionInfo e
           (let [{:pix/keys [error field]} (ex-data e)]
@@ -165,7 +189,8 @@
    :amount-cents 1050, :txid \"…\", :description \"…\", :reusable? true}
 
   (dinâmico traz :url no lugar de :key; Pix Automático traz :recurrence-url, e o tipo
-  é :recurrence quando só pede a autorização, sem pagamento agora). Se houver problemas, lança ex-info
+  é :recurrence quando só pede a autorização, sem pagamento agora; Pix Saque traz
+  :withdrawal-facilitator, o ISPB de quem entrega o dinheiro). Se houver problemas, lança ex-info
   com `:pix/error :invalid-code` e `:pix/problems`."
   [s]
   (let [{:keys [data problems]} (analyze s)]

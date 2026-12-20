@@ -17,7 +17,7 @@ funções puras, dados simples e testes baseados em propriedades.
 | B | Geração de BR Code estático e dinâmico | ✅ |
 | C | Leitura e validação com erro por campo | ✅ |
 | D | API HTTP (Reitit), PNG do QR Code, Docker | ✅ |
-| E | Revisão final e "rodar no PC" | ⏳ |
+| E | Revisão final e "rodar no PC" | ✅ |
 
 ## API HTTP
 
@@ -55,12 +55,16 @@ Erros seguem um formato só: `{"code": "...", "problems": [{"field", "code", "me
 malformado), `413 payload_too_large` para corpo acima de 8 KB e `422` para regra do BR Code
 (`invalid_field` ao gerar, `invalid_code` ao ler). `field` vem sempre em camelCase, como no JSON
 (`amountCents`, `merchantAccount`). Campo que não vale para o tipo é recusado em vez de ignorado:
-`url` no estático, `key`/`txid` no dinâmico → `422` com `not_allowed_for_type`. Ao ler um código estático, o txid
+`url` no estático, `key`/`txid`/`description` no dinâmico → `422` com `not_allowed_for_type`. Ao ler um código estático, o txid
 (62.05) precisa ser `***` ou ter de 1 a 25 letras/dígitos. No dinâmico, valor e txid escritos no código
 não são conferidos: o manual do Banco Central manda ignorá-los, porque valem os da cobrança na `url`.
 
 QR Code de Pix Automático traz `recurrenceUrl`, o endereço da autorização. Se ele não pede nenhum
 pagamento agora, `type` é `recurrence`; se pede, é `static` ou `dynamic` como nos demais.
+QR Code de Pix Saque traz `withdrawalFacilitator`, o ISPB de quem entrega o dinheiro: não é uma compra.
+
+Código com destino ambíguo é recusado com `duplicate_field`: duas chaves ou duas URLs no mesmo campo, ou
+duas contas Pix. Um aplicativo pagaria a primeira e outro a última. O corpo é sempre `application/json`.
 Dinheiro trafega sempre em centavos inteiros (`amountCents`).
 
 | HTTP | `code` | `problems[].code` mais comuns |
