@@ -34,6 +34,8 @@
       (str/escape transliterations)
       (str/replace #"[\s\p{Z}]+" " ")
       (str/replace #"[^\x20-\x7E]" "")
+      ;; De novo: um emoji ou símbolo tirado do meio deixa os dois espaços vizinhos juntos.
+      (str/replace #" +" " ")
       str/trim))
 
 (defn truncate

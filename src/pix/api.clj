@@ -74,6 +74,9 @@
    [:city :string]
    [:txid {:optional true} :string]
    [:description {:optional true} :string]
+   [:withdrawalFacilitator {:optional true
+                            :description "Pix Saque: ISPB de quem entrega o dinheiro (26.03). Com ele, não é uma compra"}
+    :string]
    [:reusable :boolean]])
 
 (def QrRequest
@@ -113,7 +116,8 @@
   chave e o txid ficam na cobrança publicada pelo PSP (o payload leva txid ***)."
   {"static"  {:url "url só vale para BR Code dinâmico"}
    "dynamic" {:key  "key só vale para BR Code estático (o dinâmico aponta para a URL da cobrança)"
-              :txid "txid só vale para BR Code estático (no dinâmico o txid fica na cobrança do PSP)"}})
+              :txid "txid só vale para BR Code estático (no dinâmico o txid fica na cobrança do PSP)"
+              :description "description só vale para BR Code estático (no dinâmico o texto fica na cobrança do PSP)"}})
 
 (defn- misplaced-fields [body]
   (seq (for [[field message] (fields-by-type (:type body))
@@ -149,14 +153,15 @@
 
 (defn- parse [{{{:keys [payload]} :body} :parameters}]
   (or (invalid-code-response payload)
-      (let [{:keys [key-type amount-cents recurrence-url reusable?] :as data} (reader/parse payload)]
+      (let [{:keys [key-type amount-cents recurrence-url withdrawal-facilitator reusable?] :as data} (reader/parse payload)]
         {:status 200
          :body (cond-> (-> data
-                           (dissoc :key-type :amount-cents :recurrence-url :reusable?)
+                           (dissoc :key-type :amount-cents :recurrence-url :withdrawal-facilitator :reusable?)
                            (update :type name)
                            (assoc :reusable reusable?))
                  key-type       (assoc :keyType (name key-type))
                  recurrence-url (assoc :recurrenceUrl recurrence-url)
+                 withdrawal-facilitator (assoc :withdrawalFacilitator withdrawal-facilitator)
                  amount-cents   (assoc :amountCents amount-cents))})))
 
 (defn- qr-code [{{{:keys [payload size]} :body} :parameters}]
@@ -200,7 +205,7 @@
      :body {:code "invalid_request"
             :problems (if (map? humanized)
                         (vec (for [[k msgs] humanized]
-                               {:field (name k) :code "invalid_value"
+                               {:field (if (keyword? k) (subs (str k) 1) (str k)) :code "invalid_value"
                                 :message (str/join "; " (flatten [msgs]))}))
                         [{:field "body" :code "invalid_value"
                           :message (str/join "; " (flatten [humanized]))}])}}))
@@ -237,6 +242,10 @@
    413 {:description "Corpo acima de 8 KB (payload_too_large)" :body ErrorBody}
    422 {:description "Dados recusados pelas regras do BR Code (invalid_field ao gerar, invalid_code ao ler)" :body ErrorBody}
    500 {:description "Erro inesperado (internal_error)" :body ErrorBody}})
+
+(def ^:private json-only
+  "Só JSON, o formato documentado. O padrão do Muuntaja também aceitaria EDN e Transit."
+  (m/create (update m/default-options :formats select-keys ["application/json"])))
 
 (def routes
   [["/openapi.json"
@@ -311,7 +320,7 @@
     (ring/router
      routes
      {:data {:coercion coercion
-             :muuntaja m/instance
+             :muuntaja json-only
              :middleware [openapi/openapi-feature
                           muuntaja/format-negotiate-middleware
                           muuntaja/format-response-middleware

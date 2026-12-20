@@ -120,6 +120,33 @@
     (is (= #{:payload-format} (fields (with-crc (assoc-in base [0 1] "02")))))
     (is (= #{:duplicate-field} (codes (with-crc (conj base [60 "Olinda"])))))))
 
+(deftest ambiguous-destination
+  (let [conta  (fn [id & subs] [id (into [[0 "br.gov.bcb.pix"]] subs)])
+        codigo (fn [& contas]
+                 (with-crc (concat [[0 "01"]] contas
+                                   [[52 "0000"] [53 "986"] [58 "BR"] [59 "Fulano"] [60 "Recife"] [62 [[5 "***"]]]])))]
+    (testing "duas chaves, duas URLs ou duas contas Pix: cada app pagaria uma"
+      (is (= [{:field :field-26 :code :duplicate-field}]
+             (mapv #(select-keys % [:field :code])
+                   (reader/problems (codigo (conta 26 [1 "52998224725"] [1 "11222333000181"]))))))
+      (is (= #{:duplicate-field} (codes (codigo (conta 26 [25 "psp.com/qr/1"] [25 "evil.com/qr/1"])))))
+      (is (= #{:merchant-account}
+             (fields (codigo (conta 26 [1 "52998224725"]) (conta 27 [1 "11222333000181"]))))))
+    (testing "a recorrência segue a mesma regra"
+      (is (= #{:recurrence-url}
+             (fields (codigo (conta 26 [1 "52998224725"]) (conta 80 [25 "a.com/rec/1"]) (conta 81 [25 "b.com/rec/1"]))))))
+    (testing "conta de outro arranjo ao lado da conta Pix continua valendo"
+      (is (= "52998224725"
+             (:key (reader/parse (codigo (conta 26 [1 "52998224725"])
+                                         [27 [[0 "br.com.outro"] [1 "1"] [1 "2"]]]))))))))
+
+(deftest pix-saque
+  (let [com-fss (fn [fss] (with-crc [[0 "01"] [26 [[0 "br.gov.bcb.pix"] [1 "52998224725"] [3 fss]]]
+                                     [52 "0000"] [53 "986"] [58 "BR"] [59 "Fulano"] [60 "Recife"] [62 [[5 "***"]]]]))]
+    (is (= "12345678" (:withdrawal-facilitator (reader/parse (com-fss "12345678")))))
+    (is (= #{:withdrawal-facilitator} (fields (com-fss "123"))))
+    (is (not (contains? (reader/parse manual-example) :withdrawal-facilitator)))))
+
 (deftest malformed
   (is (= #{:empty} (codes "   ")))
   (is (= #{:truncated} (codes "000201260")))
